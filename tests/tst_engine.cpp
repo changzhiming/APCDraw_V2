@@ -204,7 +204,7 @@ private slots:
             QVERIFY(!reader.query("mem", 0, QDateTime::currentMSecsSinceEpoch(), 100).isEmpty());
         }
 
-        //权限, 写入, 只刷新被引用的标签
+        //权限, 写入, 只刷新被引用的变量
         QVERIFY(!runtime.write("temp", 1).isEmpty());
         QVERIFY(!runtime.login("op", "bad"));
         QVERIFY(runtime.login("op", "123"));
@@ -261,7 +261,7 @@ private slots:
         QVERIFY(engine.state("a").time > 0);
     }
 
-    //大量标签的加载时间不能随数量平方增长
+    //大量变量的加载时间不能随数量平方增长
     void manyTags()
     {
         const int count = 100000;
@@ -287,7 +287,7 @@ private slots:
             engine.write(QString("t%1").arg(i), i + 1, QString(), true, i + 1);
         const qint64 update = timer.restart();
         engine.stop();
-        qInfo() << count << "个标签: 加载" << load << "ms, 全部更新" << update << "ms, 存盘" << timer.elapsed() << "ms";
+        qInfo() << count << "个变量: 加载" << load << "ms, 全部更新" << update << "ms, 存盘" << timer.elapsed() << "ms";
         QVERIFY(load < 20000);
         QVERIFY(update < 10000);
     }
@@ -348,7 +348,7 @@ private slots:
         QTRY_COMPARE(engine.devices().first().toMap().value("state").toString(), QString("异常"));
         QVERIFY(!engine.value("missing").isValid());
 
-        //与非法地址相邻的标签不受影响
+        //与非法地址相邻的变量不受影响
         setReg(98, 7);
         QTRY_COMPARE(engine.value("last").toDouble(), 7.0);
         QTRY_VERIFY(engine.value("last2").isValid());

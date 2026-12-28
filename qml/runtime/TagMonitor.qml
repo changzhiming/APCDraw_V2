@@ -7,7 +7,7 @@ import "../components"
 
 AppDialog {
     id: root
-    title: '标签监视 (调试模式)'
+    title: '变量监视 (调试模式)'
     iconName: 'monitor'
     footer: Item {
         implicitHeight: 46

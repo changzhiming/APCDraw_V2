@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QDirIterator>
 #include <QJsonDocument>
 #include <QModbusTcpServer>
 #include <QQmlApplicationEngine>
@@ -209,7 +210,7 @@ private slots:
         QCOMPARE(button->property("text").toString(), QString("钮"));
         call(editor, "setProperty", "text", "按钮");
 
-        //设备, 标签, 报警
+        //设备, 变量, 报警
         QObject *device = object(window, "deviceDialog");
         call(device, "edit", "");
         QObject *tables = object(window, "tableEditor");
@@ -234,7 +235,7 @@ private slots:
         shot(window, "tags");
         call(tables, "submit");
         QCOMPARE(stored(m_project, "tag").size(), 0);
-        //标签也能撤销和重做
+        //变量也能撤销和重做
         QObject *sidebar = window->findChild<QObject *>("sidebar");
         QVERIFY(sidebar);
         call(editor, "undo");
@@ -252,7 +253,7 @@ private slots:
         call(tables, "add", QVariantMap{{"name", "高液位"}, {"tag", "液位1"}, {"limit", "70"}, {"level", "紧急"}, {"message", "液位过高"}});
         call(tables, "submit");
 
-        //属性面板: 绑定标签, 窗口改名
+        //属性面板: 绑定变量, 窗口改名
         click(window, at(button, 20, 20));
         call(editor, "setProperty", "tag", "液位1");
         call(editor, "setProperty", "writeMode", "写值");
@@ -401,7 +402,9 @@ private slots:
         call(window, "openPath", m_project);
         QObject *editor = object(window, "editor");
         QVERIFY(call(editor, "addControl", QVariantMap{{"type", "图片"}, {"x", 900}, {"y", 20}}).isValid());
-        call(editor, "setProperty", "imageSource", QUrl::fromLocalFile(source).toString());
+        QObject *library = object(window, "imageLibrary");
+        call(library, "importUrls", QVariantList{QUrl::fromLocalFile(source).toString()}, "测试");
+        call(editor, "setProperty", "imageSource", library->property("selected"));
         QVERIFY(call(window, "save").toBool());
         QVERIFY(QFile::remove(source));
 
@@ -423,6 +426,216 @@ private slots:
         call(editor, "setProperty", "width", 120);
         window->close();
         QVERIFY(window->isVisible());
+    }
+
+    //图库导入文件夹, 图片按变量值切换, 数据无效时不显示状态图片
+    void imageStates()
+    {
+        QDir(m_dir.path()).mkpath("lib/泵");
+        const QList<QPair<QString, Qt::GlobalColor>> pictures{{"停止", Qt::gray}, {"运行", Qt::green}, {"故障", Qt::red}, {"无效", Qt::yellow}};
+        for (const auto &picture : pictures) {
+            QImage image(64, 64, QImage::Format_RGB32);
+            image.fill(picture.second);
+            QVERIFY(image.save(m_dir.filePath("lib/泵/" + picture.first + ".png")));
+        }
+        const QString project = m_dir.filePath("images.apc");
+        {
+            QQmlApplicationEngine engine;
+            QQuickWindow *window = load(engine, "qrc:/editor/Main.qml");
+            QVERIFY(window);
+            window->resize(1440, 900);
+            call(window, "createPath", project);
+            QObject *editor = object(window, "editor");
+            call(editor, "addPage", false);
+            call(window, "editTags");
+            QObject *tables = object(window, "tableEditor");
+            call(tables, "add", QVariantMap{{"name", "状态"}, {"device", ""}});
+            call(tables, "submit");
+
+            QObject *library = object(window, "imageLibrary");
+            QMetaObject::invokeMethod(library, "manage");
+            const QString folder = QUrl::fromLocalFile(m_dir.filePath("lib")).toString();
+            QCOMPARE(call(library, "importFolder", folder).toInt(), 4);
+            QCOMPARE(call(library, "importFolder", folder).toInt(), 0);
+            shot(window, "library");
+            QMetaObject::invokeMethod(library, "close");
+
+            QStringList sources;
+            call(editor, "addControl", QVariantMap{{"type", "图片"}, {"x", 100}, {"y", 100}, {"width", 160}, {"height", 160}});
+            for (const auto &picture : pictures) {
+                QDirIterator it(m_dir.filePath("lib"), {picture.first + ".png"}, QDir::Files, QDirIterator::Subdirectories);
+                call(library, "importUrls", QVariantList{QUrl::fromLocalFile(it.next()).toString()}, "泵");
+                sources.append(library->property("selected").toString());
+            }
+            const QString states = QString(R"([{"when":"0","image":"%1"},{"when":"1","image":"%2"},{"when":">=2","image":"%3"}])")
+                    .arg(sources[0], sources[1], sources[2]);
+            call(editor, "setProperty", "tag", "状态1");
+            call(editor, "setProperty", "stateImages", states);
+            call(editor, "setProperty", "badImage", sources[3]);
+            shot(window, "image-states");
+
+            //在选图框里给状态换图
+            QObject *panel = window->findChild<QObject *>("properties");
+            QVERIFY(panel);
+            QObject *form = panel->findChild<QObject *>("form");
+            QVERIFY(form);
+            QTest::qWait(50);      //属性面板是延后刷新的
+            call(form, "pickState", "stateImages", 0);
+            QTRY_VERIFY(library->property("opened").toBool());
+            shot(window, "pick");
+            library->setProperty("selected", sources[3]);
+            QMetaObject::invokeMethod(library, "accept");
+            QQuickItem *control = item(list(editor, "selection").first());
+            QCOMPARE(control->property("stateImages").value<QJSValue>().property(0).property("image").toString(), sources[3]);
+            call(editor, "undo");
+            QVERIFY(call(window, "save").toBool());
+        }
+        QCOMPARE(stored(project, "image").size(), 4);
+        QVERIFY(stored(project, "image").first().contains("泵"));
+        const QJsonObject data = storedPage(project)["childItems"].toArray().first().toObject();
+        const QJsonArray states = data["stateImages"].toArray();
+        QCOMPARE(states.size(), 3);
+        const QString stopped = states[0].toObject()["image"].toString();
+        QVERIFY(stopped != data["badImage"].toString());
+
+        Runtime rt;
+        QVERIFY2(rt.load(project, QString()), qPrintable(rt.error()));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("startProject", project);
+        engine.rootContext()->setContextProperty("debugMode", false);
+        engine.rootContext()->setContextProperty("Rt", &rt);
+        rt.start();
+        QQuickWindow *window = load(engine, "qrc:/runtime/Main.qml");
+        QVERIFY(window);
+        QQuickItem *control = item(list(item(window->property("currentPage")), "controls").first());
+        QQuickItem *visual = control->childItems().first()->childItems().first();
+        QTRY_COMPARE(visual->property("shown").toString(), stopped);
+        for (int i = 1; i <= 2; ++i) {
+            QCOMPARE(rt.write("状态1", i), QString());
+            QTRY_COMPARE(visual->property("shown").toString(), states[i].toObject()["image"].toString());
+        }
+        shot(window, "image-runtime");
+        QCOMPARE(rt.write("状态1", 0.5), QString());      //UInt16 内存变量: 不匹配任何状态时显示默认图片
+        QTRY_COMPARE(visual->property("shown").toString(), QString());
+        window->close();
+        rt.stop();
+    }
+
+    //新控件都能创建; 状态规则, 显示/联锁条件, 写入范围, 增减和跳转
+    void widgetsAndRules()
+    {
+        const QString project = m_dir.filePath("widgets.apc");
+        const QStringList types{"文本", "按钮", "输入", "滑块", "下拉选择", "时钟", "矩形", "圆形", "多边形", "线条",
+                                "指示灯", "开关", "状态文本", "数值卡", "仪表盘", "进度条", "数码管", "趋势图", "报警列表",
+                                "电机", "水泵", "风机", "阀门", "流动管道", "传送带", "储罐", "液位计", "温度计"};
+        {
+            QQmlApplicationEngine engine;
+            QQuickWindow *window = load(engine, "qrc:/editor/Main.qml");
+            QVERIFY(window);
+            window->resize(1440, 900);
+            call(window, "createPath", project);
+            QObject *editor = object(window, "editor");
+            call(editor, "addPage", false);
+            call(window, "editTags");
+            QObject *tables = object(window, "tableEditor");
+            call(tables, "add", QVariantMap{{"name", "值"}, {"device", ""}});
+            call(tables, "add", QVariantMap{{"name", "手动"}, {"device", ""}});
+            call(tables, "submit");
+
+            for (int i = 0; i < types.size(); ++i) {
+                const bool wide = types[i] == "趋势图" || types[i] == "报警列表";
+                call(editor, "addControl", QVariantMap{{"type", types[i]}, {"x", 10 + i % 6 * 165}, {"y", 10 + i / 6 * 110},
+                                                       {"width", wide ? 160 : types[i] == "滑块" ? 150 : 100},
+                                                       {"height", types[i] == "滑块" ? 40 : 90},
+                                                       {"binding", QVariantMap{{"tag", "值1"}}}});
+                QCOMPARE(list(editor, "selection").size(), 1);
+            }
+            shot(window, "widgets");
+
+            //属性面板修改状态规则和绑定
+            const auto select = [&](const QString &type) {
+                QVariantList controls = list(item(window->property("editor").value<QObject *>()->property("current")), "controls");
+                call(editor, "setSelection", QVariantList{controls.at(types.indexOf(type))});
+                return item(controls.at(types.indexOf(type)));
+            };
+            QQuickItem *lamp = select("指示灯");
+            call(editor, "setProperty", "rules", "[{\"when\":\">=5\",\"color\":\"#dc2626\"}]");
+            call(editor, "setProperty", "visibleWhen", "<50");
+            call(editor, "setProperty", "blinkWhen", ">=5");
+            QCOMPARE(lamp->property("rules").value<QJSValue>().property("length").toInt(), 1);
+            QTest::qWait(50);
+            shot(window, "rules-panel");
+            select("状态文本");
+            QTest::qWait(50);
+            shot(window, "state-panel");
+            select("按钮");
+            call(editor, "setProperty", "writeMode", "加");
+            call(editor, "setProperty", "writeValue", "4");
+            call(editor, "setProperty", "writeMax", "6");
+            call(editor, "setProperty", "enableExpr", "tag('手动1') == 1");
+            call(editor, "setProperty", "targetPage", "窗口1");
+            select("输入");
+            call(editor, "setProperty", "writeMin", "0");
+            call(editor, "setProperty", "writeMax", "10");
+            call(editor, "setSelection", QVariantList());
+            call(editor, "setProperty", "pageName", "总览");
+            QCOMPARE(select("按钮")->property("binding").value<QJSValue>().property("targetPage").toString(), QString("总览"));
+            QVERIFY(call(window, "save").toBool());
+        }
+
+        Runtime rt;
+        QVERIFY2(rt.load(project, QString()), qPrintable(rt.error()));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("startProject", project);
+        engine.rootContext()->setContextProperty("debugMode", false);
+        engine.rootContext()->setContextProperty("Rt", &rt);
+        rt.start();
+        QQuickWindow *window = load(engine, "qrc:/runtime/Main.qml");
+        QVERIFY(window);
+        const QVariantList controls = list(item(window->property("currentPage")), "controls");
+        QCOMPARE(controls.size(), types.size());
+        const auto control = [&](const QString &type) { return item(controls.at(types.indexOf(type))); };
+        const auto value = [&]() { return rt.state("值1").value.toDouble(); };
+
+        //联锁不满足时不能操作
+        QTRY_VERIFY(!control("按钮")->isEnabled());
+        QCOMPARE(rt.write("手动1", 1), QString());
+        QTRY_VERIFY(control("按钮")->isEnabled());
+        QMetaObject::invokeMethod(control("按钮"), "click");
+        QTRY_COMPARE(value(), 4.0);
+        QTRY_COMPARE(control("按钮")->property("value").toDouble(), 4.0);
+        QMetaObject::invokeMethod(control("按钮"), "click");
+        QTRY_COMPARE(value(), 6.0);         //限制在写入上限
+
+        QTRY_COMPARE(control("指示灯")->property("ruleColor").toString(), QString("#dc2626"));
+        QVERIFY(control("指示灯")->property("blinking").toBool());
+
+        QMetaObject::invokeMethod(control("输入"), "submit", Q_ARG(QVariant, "11"), Q_ARG(QVariant, true));
+        QCOMPARE(value(), 6.0);             //超出范围不写入
+        QMetaObject::invokeMethod(control("输入"), "submit", Q_ARG(QVariant, "2"), Q_ARG(QVariant, true));
+        QTRY_COMPARE(value(), 2.0);
+        QTRY_COMPARE(control("状态文本")->property("ruleColor").toString(), QString("#dc2626"));
+        QVERIFY(!control("指示灯")->property("blinking").toBool());
+        shot(window, "widgets-runtime");
+
+        QCOMPARE(rt.write("值1", 60), QString());
+        QTRY_VERIFY(!control("指示灯")->isVisible());
+
+        //点动按住期间联锁失效, 仍要写回 0
+        QQuickItem *button = control("按钮");
+        QVariantMap binding = button->property("binding").value<QJSValue>().toVariant().toMap();
+        binding["writeMode"] = "点动";
+        binding.remove("targetPage");
+        button->setProperty("binding", binding);
+        const QPoint center = button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, center);
+        QTRY_COMPARE(value(), 1.0);
+        QCOMPARE(rt.write("手动1", 0), QString());
+        QTRY_VERIFY(!button->isEnabled());
+        QTRY_COMPARE(value(), 0.0);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, center);
+        window->close();
+        rt.stop();
     }
 };
 

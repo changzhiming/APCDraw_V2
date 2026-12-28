@@ -3,8 +3,9 @@ import App.Native 1.0
 import "../shared"
 import "../shared/Script.js" as GB
 import "../shared/Registry.js" as Registry
+import "../shared/Rules.js" as Rules
 
-//所有控件共用: 属性, 保存/恢复, 脚本, 标签绑定. 外观由 visuals/*.qml 提供
+//所有控件共用: 属性, 保存/恢复, 脚本, 变量绑定. 外观由 visuals/*.qml 提供
 Item {
     id: control
 
@@ -33,6 +34,11 @@ Item {
     property int sides: 3
     property int range: 300
     property string imageSource
+    property string badImage
+    property var stateImages: []     //[{when, image}]
+    property var rules: []           //[{when, color, text}]
+    property var options: []         //下拉选择: [{when, text}]
+    property string timeFormat
     property string runJS
     property string pressJS
     property string returnJS
@@ -43,10 +49,17 @@ Item {
     readonly property var shownValue: runMode ? link.value : minimum + (maximum - minimum) * 0.6
     readonly property string display: runMode ? link.display : String(Math.round(shownValue * 10) / 10)
     readonly property bool bad: hasTag && value === undefined
-    //未绑定标签时按"运行"状态显示
+    //未绑定变量时按"运行"状态显示
     readonly property bool isOn: hasTag ? value > 0 : true
     readonly property real ratio: shownValue === undefined || maximum === minimum ? 0
         : Math.max(0, Math.min(1, (shownValue - minimum) / (maximum - minimum)))
+
+    //状态规则只在数据有效时生效
+    readonly property var rule: hasTag && value !== undefined ? Rules.match(rules, value) : null
+    readonly property string ruleColor: rule && rule.color || ''
+    readonly property bool blinking: hasTag && value !== undefined && !!binding.blinkWhen && Rules.test(binding.blinkWhen, value) === true
+    property bool blinkDim: false
+    Timer { interval: 500; repeat: true; running: control.blinking; onTriggered: control.blinkDim = !control.blinkDim; onRunningChanged: control.blinkDim = false }
 
     function propertyKeys() { return Object.keys(Registry.get(type).props) }
 
@@ -61,7 +74,7 @@ Item {
                     opacity: opacity, binding: Object.assign({}, binding)}
         propertyKeys().forEach(function(key) {
             var v = control[key]
-            data[key] = typeof v === 'object' ? v.toString() : v
+            data[key] = Array.isArray(v) ? JSON.parse(JSON.stringify(v)) : typeof v === 'object' ? v.toString() : v
         })
         return data
     }
@@ -92,8 +105,12 @@ Item {
         })
     }
     function confirmed(question, action) {
-        if(String(binding.confirm) === 'true') GB.confirm(question, action)
-        else action()
+        if(String(binding.confirm) !== 'true') return action()
+        //确认框打开期间联锁条件可能已经变化
+        GB.confirm(question, function() {
+            if(control.enabled) action()
+            else GB.message('操作条件已不满足')
+        })
     }
     function operate(v) {
         confirmed('确认将 "' + binding.tag + '" 设为 ' + v + ' ' + GB.unit(binding.tag) + ' ?', function() { send(v) })
@@ -105,14 +122,25 @@ Item {
         else operate(value ? 0 : 1)
     }
 
+    function hasValue(text) { return text !== undefined && String(text).trim() !== '' }
+    //写入范围: 返回限制在范围内的值
+    function limit(v) {
+        if(hasValue(binding.writeMin)) v = Math.max(Number(binding.writeMin), v)
+        if(hasValue(binding.writeMax)) v = Math.min(Number(binding.writeMax), v)
+        return v
+    }
+
     //按钮点击
     function click() {
         var mode = binding.writeMode || '取反'
-        if(hasTag && mode === '取反' && value === undefined) return toggle()
-        var v = !hasTag || mode === '点动' ? undefined : mode === '取反' ? (value ? 0 : 1) : mode === '置1' ? 1 : mode === '置0' ? 0 : binding.writeValue
+        if(hasTag && ['取反', '加', '减'].indexOf(mode) >= 0 && value === undefined) return toggle()
+        var step = Number(binding.writeValue) || 1
+        var v = !hasTag || mode === '点动' ? undefined : mode === '取反' ? (value ? 0 : 1) : mode === '置1' ? 1 : mode === '置0' ? 0
+            : mode === '加' ? limit(value + step) : mode === '减' ? limit(value - step) : binding.writeValue
         function run() {
             if(v !== undefined) send(v)
             runScript(pressJS)
+            if(binding.targetPage) GB.openPage(binding.targetPage)
         }
         if(mode === '点动') run()
         else confirmed('确认执行 "' + (text || type) + '" ?' + (v !== undefined ? '\n' + binding.tag + ' = ' + v : ''), run)
@@ -124,7 +152,11 @@ Item {
     //输入框回车/失去焦点
     function submit(input, accepted) {
         if(hasTag) {
-            if(accepted) operate(input)
+            if(accepted) {
+                if(limit(Number(input)) !== Number(input) && !isNaN(Number(input)))
+                    GB.message('超出写入范围: ' + (binding.writeMin || '') + ' ~ ' + (binding.writeMax || ''))
+                else operate(input)
+            }
         } else {
             text = input
         }
@@ -136,7 +168,11 @@ Item {
         if(editor) frame.setSource(editor.frameUrl, {control: control, editor: editor})
     }
 
-    Loader { id: visual; anchors.fill: parent }
+    Loader {
+        id: visual
+        anchors.fill: parent
+        opacity: (control.enabled ? 1 : 0.5) * (control.blinkDim ? 0.2 : 1)
+    }
     DataBinding { id: link; control: control; colorProperty: Registry.get(control.type).colorTarget }
     Loader { id: frame; anchors.fill: parent; z: 1 }
     Rectangle {

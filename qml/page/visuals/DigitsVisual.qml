@@ -15,7 +15,7 @@ CanvasVisual {
         var dh = Math.min(h - 10, dw * 1.8)
         var x = (w - dw * count) / 2, y = (h - dh) / 2
         var t = Math.max(2, dw * 0.12), gw = dw * 0.7, half = dh / 2
-        c.fillStyle = control.bad ? '#d97706' : control.fillColor.toString()
+        c.fillStyle = control.bad || control.ruleColor !== '' ? stateColor : control.fillColor.toString()
         for(var i = 0; i < shown.length; i++) {
             if(shown[i] === '.') {
                 c.fillRect(x - dw * 0.2, y + dh - t, t, t)

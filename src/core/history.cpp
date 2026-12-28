@@ -237,7 +237,7 @@ bool History::exportCsv(const QStringList &tags, qint64 from, qint64 to, const Q
     QTextStream out(&file);
     out.setCodec("UTF-8");
     out.setGenerateByteOrderMark(true);
-    out << "时间,标签,值\n";
+    out << "时间,变量,值\n";
     for (const QString &tag : tags) {
         //原始数据, 不做抽稀; 空值表示中断, 不导出
         QSqlQuery query(m_db);

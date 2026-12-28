@@ -7,7 +7,8 @@ Canvas {
     property bool showCaption: true
     property real angle: 0
     readonly property int captionHeight: showCaption && control.text !== '' ? 20 : 0
-    readonly property string stateColor: (control.bad ? '#d97706' : control.isOn ? control.fillColor : control.offColor).toString()
+    readonly property string stateColor: (control.bad ? '#d97706' : control.ruleColor !== '' ? control.ruleColor
+        : control.isOn ? control.fillColor : control.offColor).toString()
 
     //任一项变化时重画
     readonly property var watched: [width, height, stateColor, angle, control.text, control.color, control.fillColor,

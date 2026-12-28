@@ -7,7 +7,7 @@ import "../shared"
 import "../shared/Csv.js" as Csv
 import "../components"
 
-//标签/报警/用户 共用的表格编辑器: 左侧分组, 中间表格, 右侧详情. 可多选后批量修改
+//变量/报警/用户 共用的表格编辑器: 左侧分组, 中间表格, 右侧详情. 可多选后批量修改
 AppDialog {
     id: root
     width: Math.min(1180, parent ? parent.width - 40 : 1180)

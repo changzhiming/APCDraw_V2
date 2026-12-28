@@ -6,7 +6,7 @@
 #include <QVector>
 #include <QtPlugin>
 
-//标签质量. 只有 Good 时数值有效
+//变量质量. 只有 Good 时数值有效
 enum TagQuality {
     QualityGood,
     QualityWaiting,     //还没有采集到数据

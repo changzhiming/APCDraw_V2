@@ -227,7 +227,7 @@ void ModbusDriver::setState(State state)
 QString ModbusDriver::write(const QString &name, double raw, int id)
 {
     if (!m_tags.contains(name))
-        return "标签不存在";
+        return "变量不存在";
     const TagDef tag = m_tags.value(name);
     const QModbusDataUnit::RegisterType type = areaType(tag.area);
     if (type != QModbusDataUnit::Coils && type != QModbusDataUnit::HoldingRegisters)
@@ -301,7 +301,7 @@ void ModbusDriver::read(int index)
     });
 }
 
-//合并读取时一个非法地址会让整块失败, 对半拆开直到只剩有问题的标签
+//合并读取时一个非法地址会让整块失败, 对半拆开直到只剩有问题的变量
 void ModbusDriver::splitBlock(int index)
 {
     const Block whole = m_blocks[index];
@@ -310,7 +310,7 @@ void ModbusDriver::splitBlock(int index)
     parts[0].tags = whole.tags.mid(0, half);
     parts[1].tags = whole.tags.mid(half);
     for (Block &part : parts) {
-        part.start = part.tags.first().address;     //标签已按地址排序
+        part.start = part.tags.first().address;     //变量已按地址排序
         int end = part.start;
         for (const TagDef &tag : part.tags)
             end = qMax(end, tag.address + (isBitArea(part.type) ? 1 : registerCount(tag.type)));

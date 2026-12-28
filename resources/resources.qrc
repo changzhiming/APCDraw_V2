@@ -1,6 +1,17 @@
 <RCC>
     <qresource prefix="/">
         <file>icons/add.svg</file>
+        <file>icons/t-slider.svg</file>
+        <file>icons/t-select.svg</file>
+        <file>icons/t-clock.svg</file>
+        <file>icons/t-state.svg</file>
+        <file>icons/t-card.svg</file>
+        <file>icons/t-progress.svg</file>
+        <file>icons/t-alarms.svg</file>
+        <file>icons/t-flow.svg</file>
+        <file>icons/t-conveyor.svg</file>
+        <file>icons/t-fan.svg</file>
+        <file>icons/t-tank.svg</file>
         <file>icons/align-bottom.svg</file>
         <file>icons/align-left.svg</file>
         <file>icons/align-right.svg</file>

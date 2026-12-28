@@ -2,8 +2,9 @@ import QtQuick 2.14
 import QtQml 2.14
 import QtQuick.Controls 2.14
 import "../shared/Script.js" as GB
+import "../shared/Rules.js" as Rules
 
-//标签绑定, 动画表达式和事件. 只在窗口显示时生效: 隐藏后不再引用标签, 也就不刷新
+//变量绑定, 动画表达式和事件. 只在窗口显示时生效: 隐藏后不再引用变量, 也就不刷新
 Item {
     id: root
     anchors.fill: parent
@@ -42,14 +43,24 @@ Item {
     readonly property var scaleResult: calc(binding.scaleExpr)
     readonly property var opacityResult: calc(binding.opacityExpr)
 
-    Binding { target: control; property: 'visible'; value: !!visibleResult; when: visibleResult !== undefined; restoreMode: Binding.RestoreBindingOrValue }
-    Binding { target: control; property: root.colorProperty; value: colorResult; when: root.colorProperty !== '' && colorResult !== undefined; restoreMode: Binding.RestoreBindingOrValue }
+    //显示条件按绑定变量判断, 数据无效时保持显示
+    readonly property var conditionResult: value !== undefined && binding.visibleWhen ? Rules.test(binding.visibleWhen, value) : undefined
+    //状态规则的背景色; 其他颜色由外观读取 control.ruleColor
+    readonly property string ruleBackground: colorProperty === 'backgroundColor' ? control.ruleColor : ''
+
+    Binding { target: control; property: 'visible'; value: conditionResult !== false && (visibleResult === undefined || !!visibleResult); when: visibleResult !== undefined || conditionResult !== undefined; restoreMode: Binding.RestoreBindingOrValue }
+    Binding { target: control; property: root.colorProperty; value: colorResult !== undefined ? colorResult : ruleBackground; when: root.colorProperty !== '' && (colorResult !== undefined || ruleBackground !== ''); restoreMode: Binding.RestoreBindingOrValue }
     Binding { target: control; property: 'x'; value: Number(xResult); when: xResult !== undefined; restoreMode: Binding.RestoreBindingOrValue }
     Binding { target: control; property: 'y'; value: Number(yResult); when: yResult !== undefined; restoreMode: Binding.RestoreBindingOrValue }
     Binding { target: control; property: 'rotation'; value: Number(rotationResult); when: rotationResult !== undefined; restoreMode: Binding.RestoreBindingOrValue }
     Binding { target: control; property: 'scale'; value: Number(scaleResult); when: scaleResult !== undefined; restoreMode: Binding.RestoreBindingOrValue }
     Binding { target: control; property: 'opacity'; value: Number(opacityResult); when: opacityResult !== undefined; restoreMode: Binding.RestoreBindingOrValue }
-    Binding { target: control; property: 'enabled'; value: GB.level() >= binding.permission; when: live && binding.permission > 0; restoreMode: Binding.RestoreBindingOrValue }
+    //权限不足, 或联锁条件不成立 (包括变量无效和表达式错误) 时禁止操作
+    readonly property bool locked: live && ((binding.permission > 0 && GB.level() < binding.permission)
+                                            || (!!binding.enableExpr && !calc(binding.enableExpr)))
+    //禁用会立即结束按住中的点动按钮并写 0, 放到下一轮执行, 避免在求值过程中重入
+    onLockedChanged: Qt.callLater(applyLock)
+    function applyLock() { control.enabled = !locked }
 
     property var lastValue      //重新打开窗口时, 值没变就不算变化
     onValueChanged: {
@@ -58,7 +69,7 @@ Item {
         if(binding.changeJS) GB.runAutomatic(function() { control.runScript(binding.changeJS) })
     }
 
-    //悬停显示标签的质量和采集时间
+    //悬停显示变量的质量和采集时间
     HoverHandler { id: hover; enabled: root.live && root.control.hasTag && root.control.type !== '趋势图' }
     ToolTip.visible: hover.enabled && hover.hovered
     ToolTip.delay: 600

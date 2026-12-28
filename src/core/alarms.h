@@ -51,7 +51,7 @@ private:
     };
     void raise(Alarm &alarm);
 
-    QHash<QString, QVector<AlarmRule>> m_rules;     //按标签
+    QHash<QString, QVector<AlarmRule>> m_rules;     //按变量
     QHash<QString, Alarm> m_alarms;
     QTimer m_notify;                                //大量报警同时变化时合并刷新
 };

@@ -168,7 +168,7 @@ AppWindow {
                 }
             }
             ToolBtn { iconName: 'log'; tip: '日志'; visible: Rt.level >= 2; onClicked: logDialog.open() }
-            ToolBtn { iconName: 'monitor'; tip: '标签监视'; visible: debugMode; onClicked: monitor.open() }
+            ToolBtn { iconName: 'monitor'; tip: '变量监视'; visible: debugMode; onClicked: monitor.open() }
             ToolBtn {
                 visible: Rt.hasUsers
                 iconName: Rt.userName === '' ? 'login' : 'logout'

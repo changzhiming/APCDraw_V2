@@ -14,7 +14,24 @@ Flickable {
     property var collapsed: ({})        //已折叠的分组
     property int revision: 0
     property var prepared: []
+    property var picker: null           //图库, 有图片字段时需要
     signal edited(string key, var value)
+
+    //选图由表单处理: 选图期间表单行可能被重建
+    function apply(key, value) {
+        commit(key, value)
+        load(values, mixed)
+    }
+    function pickImage(key) {
+        picker.pick(values[key], function(source) { apply(key, source) })
+    }
+    function pickState(key, index) {
+        var list = JSON.parse(values[key] || '[]')
+        picker.pick(list[index].image, function(source) {
+            list[index].image = source
+            apply(key, JSON.stringify(list))
+        })
+    }
 
     function load(object, mixedKeys) {
         values = object

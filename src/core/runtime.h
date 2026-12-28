@@ -12,7 +12,7 @@
 
 class Runtime;
 
-//供界面绑定的标签. 读取总是得到当前值; 只有正被界面绑定时才发变化通知
+//供界面绑定的变量. 读取总是得到当前值; 只有正被界面绑定时才发变化通知
 class TagItem : public QObject
 {
     Q_OBJECT
@@ -71,7 +71,7 @@ public:
 
     Q_INVOKABLE TagItem *tag(const QString &name);      //不存在时为 null
     Q_INVOKABLE QStringList tagNames() const { return m_engine ? m_engine->tagNames() : QStringList(); }
-    Q_INVOKABLE int watchedCount() const;               //正在刷新的标签数
+    Q_INVOKABLE int watchedCount() const;               //正在刷新的变量数
     Q_INVOKABLE QString statistics();
 
     //返回空串表示已提交, 否则为错误原因. 设备应答后调用 callback(错误原因), 空串为成功; 没有 callback 时失败会发 failed

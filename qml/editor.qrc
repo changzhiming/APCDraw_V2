@@ -4,6 +4,7 @@
         <file>editor/EditFrame.qml</file>
         <file>editor/Editor.qml</file>
         <file>editor/EditorCanvas.qml</file>
+        <file>editor/ImageLibrary.qml</file>
         <file>editor/Main.qml</file>
         <file>editor/PropertyPanel.qml</file>
         <file>editor/Sidebar.qml</file>

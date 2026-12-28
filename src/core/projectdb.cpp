@@ -12,8 +12,8 @@
 #include <QUuid>
 #include "history.h"
 
-static const int formatVersion = 2;
-static const char *const kinds[] = {"page", "device", "tag", "alarm", "user"};
+static const int formatVersion = 3;
+static const char *const kinds[] = {"page", "device", "tag", "alarm", "user", "image"};
 
 ProjectDb::ProjectDb() : m_connection(QUuid::createUuid().toString()) {}
 
@@ -293,6 +293,8 @@ bool ProjectDb::restore(qint64 id)
     const QJsonObject all = QJsonDocument::fromJson(data.toUtf8()).object();
     QHash<QString, QVector<Row>> restored;
     for (const char *kind : kinds) {
+        if (!all.contains(kind))
+            continue;       //早期的历史版本没有这一类, 保持现状
         QVector<Row> rows;
         for (const QJsonValue &value : all.value(kind).toArray())
             rows.append({value.toArray().at(0).toString(), value.toArray().at(1).toString()});

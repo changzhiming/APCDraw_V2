@@ -13,7 +13,7 @@ function find(name) {
     var item = engine.tag(name)
     if(!item && !missing[name]) {
         missing[name] = true
-        console.warn('标签不存在: ' + name)
+        console.warn('变量不存在: ' + name)
     }
     return item
 }
@@ -63,7 +63,7 @@ function write(name, value, done) {
     return error === ''
 }
 
-//定时/变量变化/报警等自动脚本写标签时不要求登录
+//定时/变量变化/报警等自动脚本写变量时不要求登录
 function runAutomatic(script) {
     automatic++
     try { script() } finally { automatic-- }

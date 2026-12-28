@@ -8,6 +8,7 @@ import "../components"
 Panel {
     id: root
     property var editor
+    property alias picker: form.picker
     property string shape       //选中对象的类型组合, 变化时才重建表单
     readonly property var items: editor.selection
 
@@ -18,6 +19,7 @@ Panel {
         var v = item && Schema.bindingKeys.indexOf(key) >= 0 ? item.binding[key] : (item || editor.current)[key]
         if(key === 'permission') return Schema.permissions[v || 0]
         if(key === 'writeMode') return v || '取反'
+        if(Array.isArray(v)) return JSON.stringify(v)
         if(typeof v === 'number') return Math.round(v * 100) / 100
         return typeof v === 'object' && v !== null ? v.toString() : v
     }
@@ -40,11 +42,12 @@ Panel {
                       var props = {}
                       c.propertyKeys().forEach(function(k) { props[k] = true })
                       return props
-                  }), Project.readAll('tag').map(function(t) { return t.name }))
+                  }), Project.readAll('tag').map(function(t) { return t.name }),
+                      editor.pageNames())
         }
         load()
     }
-    //标签列表变化后重建
+    //变量列表变化后重建
     function rebuild() {
         shape = '?'
         refresh()
@@ -60,6 +63,7 @@ Panel {
     }
     FormView {
         id: form
+        objectName: 'form'
         anchors.fill: parent
         anchors.leftMargin: 12
         anchors.topMargin: 4

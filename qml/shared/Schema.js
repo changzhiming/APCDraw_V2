@@ -1,17 +1,18 @@
 .pragma library
 
 //属性面板和表格编辑器的字段定义
-//type   缺省为文本; number, color, combo, bool, password, script, file, section
+//type   缺省为文本; number, color, combo, bool, password, script, image, states, condition, section
 //half   占半行      unit  单位后缀     hint  占位提示    def  默认值
 //when   显示条件 {字段: [允许的值]} 或 {字段: '*'} 表示非空
-//empty  下拉框中空值的名称             strict 只允许选项内的标签名
+//empty  下拉框中空值的名称             strict 只允许选项内的变量名
 //section 可带 closed (默认折叠) 和 count (显示已设置的数量)
 
 var permissions = ['无限制', '操作员', '工程师', '管理员']
 
 var appearance = [
     {key: 'text', label: '文字'},
-    {key: 'imageSource', label: '图片', type: 'file'},
+    {key: 'imageSource', label: '默认图片', type: 'image'},
+    {key: 'timeFormat', label: '时间格式', hint: 'yyyy-MM-dd hh:mm:ss'},
     {key: 'fontFamily', label: '字体', type: 'combo', fonts: true, editable: true},
     {key: 'fontSize', label: '字号', type: 'number', half: true, unit: 'px'},
     {key: 'fontBold', label: '加粗', type: 'bool', half: true},
@@ -55,28 +56,49 @@ var events = [
     {key: 'doubleJS', label: '双击时', type: 'script'},
     {key: 'longPressJS', label: '长按时', type: 'script'}
 ]
-var bindingKeys = ['tag', 'decimals', 'permission', 'writeMode', 'writeValue', 'confirm']
+var bindingKeys = ['tag', 'decimals', 'permission', 'writeMode', 'writeValue', 'confirm', 'writeMin', 'writeMax',
+                   'targetPage', 'enableExpr', 'visibleWhen', 'blinkWhen']
         .concat(expressions.map(function(f) { return f.key }), events.map(function(f) { return f.key }))
 
 function section(title, options) { return Object.assign({type: 'section', label: title}, options || {}) }
 
 //多选时只给出各控件共有的属性
-function controlFields(controls, props, tags) {
+function controlFields(controls, props, tags, pages) {
     function shared(field) { return props.every(function(p) { return p.hasOwnProperty(field.key) }) }
     function all(type) { return controls.every(function(c) { return c.type === type }) }
     var binding = [
-        {key: 'tag', label: '标签', type: 'combo', options: tags, editable: true, strict: true, hint: all('趋势图') ? '多个用分号分隔' : '未绑定'},
+        {key: 'tag', label: '变量', type: 'combo', options: tags, editable: true, strict: true, hint: all('趋势图') ? '多个用分号分隔' : '未绑定'},
         {key: 'decimals', label: '小数位数', type: 'number', half: true, hint: '自动'},
         {key: 'permission', label: '操作权限', type: 'combo', options: permissions}
     ]
-    if(all('按钮')) binding.push(
-        {key: 'writeMode', label: '点击写入', type: 'combo', options: ['取反', '置1', '置0', '点动', '写值']},
+    var range = [{key: 'writeMin', label: '写入下限', type: 'number', half: true, hint: '不限'},
+                 {key: 'writeMax', label: '写入上限', type: 'number', half: true, hint: '不限'}]
+    if(all('按钮')) binding = binding.concat([
+        {key: 'writeMode', label: '点击写入', type: 'combo', options: ['取反', '置1', '置0', '点动', '写值', '加', '减']},
         {key: 'writeValue', label: '写入的值', when: {writeMode: ['写值']}},
-        {key: 'confirm', label: '操作确认', type: 'bool', when: {writeMode: ['取反', '置1', '置0', '写值']}})
-    else if(all('开关') || all('输入')) binding.push({key: 'confirm', label: '操作确认', type: 'bool'})
+        {key: 'writeValue', label: '每次增减', type: 'number', hint: '1', when: {writeMode: ['加', '减']}}],
+        range.map(function(f) { return Object.assign({when: {writeMode: ['加', '减']}}, f) }),
+        [{key: 'confirm', label: '操作确认', type: 'bool', when: {writeMode: ['取反', '置1', '置0', '写值', '加', '减']}},
+         {key: 'targetPage', label: '打开窗口', type: 'combo', options: [''].concat(pages), empty: '不跳转'}])
+    else if(all('输入')) binding = binding.concat(range, [{key: 'confirm', label: '操作确认', type: 'bool'}])
+    else if(all('开关') || all('滑块') || all('下拉选择')) binding.push({key: 'confirm', label: '操作确认', type: 'bool'})
+    if(['按钮', '开关', '输入', '滑块', '下拉选择'].some(all))
+        binding.push({key: 'enableExpr', label: '允许操作', code: true, hint: "tag('手动') == 1"})
 
     var geo = controls.length > 1 ? geometry.filter(function(f) { return f.key !== 'x' && f.key !== 'y' }) : geometry
-    return [section('数据绑定')].concat(binding,
+    var states = []
+    if(all('图片')) states.push(section('状态图片'),
+        {key: 'stateImages', label: '按数值切换, 从上到下先满足的生效', type: 'states', columns: ['image']},
+        {key: 'badImage', label: '无效时', type: 'image'})
+    if(all('下拉选择')) states.push(section('选项'),
+        {key: 'options', label: '写入的值和显示的文字', type: 'states', columns: ['text']})
+    states.push(section('状态规则'),
+        {key: 'visibleWhen', label: '显示条件', type: 'condition', hint: '值满足时显示'},
+        {key: 'blinkWhen', label: '闪烁条件', type: 'condition', hint: '例如 >80'})
+    if(props.every(function(p) { return p.hasOwnProperty('rules') })) states.push(
+        {key: 'rules', label: all('状态文本') ? '按数值显示文字和颜色' : '按数值变色', type: 'states',
+         columns: all('状态文本') ? ['text', 'color'] : ['color']})
+    return [section('数据绑定')].concat(binding, states,
         [section('外观')], appearance.filter(shared),
         [section('位置和大小')], geo,
         [section('动画', {closed: true, count: true})], expressions,
@@ -92,7 +114,7 @@ var pageFields = [
     {key: 'windowHeight', label: '高', type: 'number', half: true},
     section('外观'),
     {key: 'backgroundColor', label: '背景颜色', type: 'color'},
-    {key: 'backgroundImage', label: '背景图片', type: 'file'},
+    {key: 'backgroundImage', label: '背景图片', type: 'image'},
     {key: 'borderColor', label: '边框颜色', type: 'color'},
     {key: 'borderWidth', label: '边框宽度', type: 'number', half: true, unit: 'px'},
     {key: 'borderRadius', label: '圆角', type: 'number', half: true, unit: 'px'},
@@ -159,7 +181,7 @@ function alarmFields(tags) {
     return [
         section('报警条件'),
         {key: 'name', label: '名称'},
-        {key: 'tag', label: '标签', type: 'combo', options: tags, def: tags[0] || '', editable: true, strict: true},
+        {key: 'tag', label: '变量', type: 'combo', options: tags, def: tags[0] || '', editable: true, strict: true},
         {key: 'type', label: '类型', type: 'combo', options: ['高高限', '高限', '低限', '低低限', '状态'], def: '高限'},
         {key: 'limit', label: '限值', def: '0', half: true},
         {key: 'deadband', label: '回差', def: '0', half: true},
@@ -171,7 +193,7 @@ function alarmFields(tags) {
 }
 var alarmColumns = [
     {key: 'name', label: '名称', width: 120, fill: true},
-    {key: 'tag', label: '标签', width: 120, fill: true},
+    {key: 'tag', label: '变量', width: 120, fill: true},
     {key: 'type', label: '类型', width: 70},
     {key: 'limit', label: '限值', width: 70},
     {key: 'level', label: '等级', width: 60},
@@ -235,7 +257,7 @@ function checkAlarms(rows) {
     var error = duplicate(rows)
     if(error) return error
     for(var i = 0; i < rows.length; i++) {
-        if(!rows[i].tag) return rows[i].name + ': 未选择标签'
+        if(!rows[i].tag) return rows[i].name + ': 未选择变量'
         if(isNaN(Number(rows[i].limit)) || isNaN(Number(rows[i].deadband || 0))) return rows[i].name + ': 数值格式错误'
     }
     return ''

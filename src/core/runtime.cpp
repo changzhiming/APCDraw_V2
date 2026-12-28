@@ -42,7 +42,7 @@ Runtime::Runtime(QObject *parent) : QObject(parent)
     m_thread.setObjectName("engine");
     m_refresh.setInterval(100);
     connect(&m_refresh, &QTimer::timeout, this, [this]() {
-        //隐藏的窗口不绑定标签, 因此不会刷新
+        //隐藏的窗口不绑定变量, 因此不会刷新
         for (TagItem *item : qAsConst(m_items)) {
             if (item->watched())
                 item->refresh();
@@ -157,7 +157,7 @@ QString Runtime::statistics()
     QString text;
     if (m_engine)
         call([&]() { text = m_engine->statistics(); });
-    return text + QString("    界面刷新标签 %1").arg(watchedCount());
+    return text + QString("    界面刷新变量 %1").arg(watchedCount());
 }
 
 QString Runtime::write(const QString &name, const QVariant &value, bool automatic, const QJSValue &callback)

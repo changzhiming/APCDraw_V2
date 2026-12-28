@@ -71,7 +71,7 @@ Item {
         iconName: 't-rect'
         anchors.bottom: parent.bottom
         width: parent.width
-        height: Math.min(column.implicitHeight + 46, parent.height * 0.68)
+        height: Math.min(column.implicitHeight + 46, parent.height * 0.6)
 
         ScrollView {
             id: scroll

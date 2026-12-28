@@ -11,7 +11,7 @@
 class ProjectDb
 {
 public:
-    //配置按类别保存, 每条记录为一段 JSON. 类别: page, device, tag, alarm, user
+    //配置按类别保存, 每条记录为一段 JSON. 类别: page, device, tag, alarm, user, image
     struct Row {
         QString name;
         QString data;

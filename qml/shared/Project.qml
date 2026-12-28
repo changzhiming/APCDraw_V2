@@ -2,14 +2,14 @@ pragma Singleton
 import QtQuick 2.14
 import App.Native 1.0
 
-//工程数据模型. 窗口由 Editor 管理; 设备, 标签, 报警, 用户在这里, 修改只在内存中, 和窗口一起保存
+//工程数据模型. 窗口由 Editor 管理; 设备, 变量, 报警, 用户, 图库在这里, 修改只在内存中, 和窗口一起保存
 QtObject {
     readonly property string path: Store.path
     readonly property bool isOpen: path !== ''
-    readonly property var kinds: ['device', 'tag', 'alarm', 'user']
+    readonly property var kinds: ['device', 'tag', 'alarm', 'user', 'image']
 
     //{类别: 对象数组}. 修改时整体换成新对象, 不改动旧对象, 撤销时可以直接换回去
-    property var config: ({device: [], tag: [], alarm: [], user: []})
+    property var config: ({device: [], tag: [], alarm: [], user: [], image: []})
     signal edited()
 
     function nameOf(kind, row) {
@@ -62,7 +62,7 @@ QtObject {
     function readDevice(name) {
         return readAll('device').filter(function(d) { return d.deviceName === name })[0] || {}
     }
-    //新增或修改设备; oldName 为空表示新增. 改名时同步标签
+    //新增或修改设备; oldName 为空表示新增. 改名时同步变量
     function writeDevice(oldName, device) {
         var devices = readAll('device')
         var index = devices.map(function(d) { return d.deviceName }).indexOf(oldName)

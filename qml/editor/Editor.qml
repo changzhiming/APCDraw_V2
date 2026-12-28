@@ -319,13 +319,14 @@ Item {
                 message(error)
                 revision++
             } else {
+                renameTarget(page.pageName, value)
                 page.pageName = value
                 pages = pages.slice()
             }
         } else if(key === 'permission') {
             page.permission = Schema.permissions.indexOf(value)
         } else if(key === 'backgroundImage') {
-            page.backgroundImage = value ? Store.importImage(value) : ''
+            page.backgroundImage = value
             revision++
         } else if(typeof page[key] === 'number') {
             var n = parseFloat(value)
@@ -340,8 +341,11 @@ Item {
             var binding = Object.assign({}, control.binding)
             binding[key] = key === 'permission' ? Schema.permissions.indexOf(value) : value
             control.binding = binding
-        } else if(key === 'imageSource') {
-            control.imageSource = value ? Store.importImage(value) : ''
+        } else if(key === 'imageSource' || key === 'badImage') {
+            control[key] = value
+            revision++
+        } else if(Array.isArray(control[key])) {
+            control[key] = JSON.parse(value)
             revision++
         } else if(typeof control[key] === 'boolean') {
             control[key] = value === 'true'
@@ -355,7 +359,15 @@ Item {
             control[key] = value
         }
     }
-    //标签改名后同步控件绑定 (表达式和脚本里的名称不处理)
+    //窗口改名后同步按钮的跳转目标
+    function renameTarget(from, to) {
+        pages.forEach(function(page) {
+            page.controls.forEach(function(c) {
+                if(c.binding.targetPage === from) c.binding = Object.assign({}, c.binding, {targetPage: to})
+            })
+        })
+    }
+    //变量改名后同步控件绑定 (表达式和脚本里的名称不处理)
     function renameTags(renamed) {
         pages.forEach(function(page) {
             page.controls.forEach(function(c) {

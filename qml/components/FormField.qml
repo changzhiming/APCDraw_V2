@@ -1,8 +1,10 @@
 import QtQuick 2.14
-import Qt.labs.platform 1.1
 import QtQuick.Controls 2.14
+import QtQuick.Layouts 1.14
+import App.Native 1.0
 import "../shared"
 import "../shared/Script.js" as GB
+import "../shared/Rules.js" as Rules
 
 //表单的一行. 内容改变时调用 form.commit, 未改变时不提交, 避免多选时互相覆盖
 Item {
@@ -13,7 +15,7 @@ Item {
     property string error
     readonly property string kind: field.type || 'text'
     readonly property bool mixed: form.revision >= 0 && form.mixed[field.key] === true
-    readonly property bool above: kind === 'script'     //标题在上方, 编辑框占满整行
+    readonly property bool above: kind === 'script' || kind === 'states'     //标题在上方, 编辑框占满整行
 
     visible: form.isShown(field, form.revision, form.collapsed)
     enabled: form.locked.indexOf(field.key) < 0
@@ -50,7 +52,7 @@ Item {
         y: line.above ? caption.height : 0
         width: parent.width - x
         sourceComponent: line.kind === 'section' ? section : line.kind === 'combo' ? combo : line.kind === 'bool' ? toggle
-                       : line.kind === 'script' ? script : line.kind === 'color' ? colorEditor : line.kind === 'file' ? fileEditor : input
+                       : line.kind === 'script' ? script : line.kind === 'color' ? colorEditor : line.kind === 'image' ? imageEditor : line.kind === 'states' ? states : input
         onLoaded: line.load()
     }
     Label {
@@ -107,7 +109,8 @@ Item {
             onEditingFinished: line.push(text)
             function check(value) {
                 line.error = line.field.code && value ? GB.syntaxError('return (' + value + ')')
-                           : line.kind === 'number' && value && isNaN(Number(value)) ? '请输入数字' : ''
+                           : line.kind === 'number' && value && isNaN(Number(value)) ? '请输入数字'
+                           : line.kind === 'condition' && value && !Rules.parse(value) ? '写法: 1  !=0  >=80  10~20' : ''
             }
             invalid: line.error !== ''
         }
@@ -127,7 +130,7 @@ Item {
             function check(value) {
                 if(!line.field.strict || !value) return line.error = ''
                 var unknown = value.split(/[;；,，]/).filter(function(name) { return name.trim() !== '' && line.field.options.indexOf(name.trim()) < 0 })
-                line.error = unknown.length ? '标签不存在: ' + unknown.join(' ') : ''
+                line.error = unknown.length ? '变量不存在: ' + unknown.join(' ') : ''
             }
             function submit(title) {
                 check(value(title))
@@ -175,40 +178,136 @@ Item {
                 border.color: Theme.off
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: swatches.open() }
             }
-            Popup {
+            ColorPopup {
                 id: swatches
                 y: Theme.fieldHeight + 2
-                padding: 8
-                background: Rectangle { radius: Theme.radius; color: Theme.panel; border.color: Theme.off }
-                Grid {
-                    columns: 6
-                    spacing: 4
-                    Repeater {
-                        model: ['#000000', '#1f2937', '#475569', '#94a3b8', '#cbd5e1', '#ffffff', '#f1f5f9', '#fef3c7', '#22c55e', '#16a34a', '#d97706', '#ea580c',
-                            '#dc2626', '#b91c1c', '#1769c4', '#3b9ae8', '#7c3aed', '#0891b2']
-                        Rectangle {
-                            width: 24; height: 24; radius: 3
-                            color: modelData
-                            border.color: Theme.border
-                            MouseArea { anchors.fill: parent; onClicked: { field.text = modelData; line.push(modelData); swatches.close() } }
-                        }
-                    }
-                }
+                onPicked: { field.text = value; line.push(value) }
             }
         }
     }
     Component {
-        id: fileEditor
+        id: imageEditor
         Item {
-            height: Theme.fieldHeight
+            height: 48
             function show(value) {}
-            AppField { anchors.fill: parent; anchors.rightMargin: 64; readOnly: true; text: line.loaded ? '已设置' : ''; placeholderText: line.mixed ? '多个值' : '未设置' }
-            AppButton { anchors.right: clear.left; anchors.rightMargin: 4; width: 28; iconName: 'open'; onClicked: dialog.open() }
-            AppButton { id: clear; anchors.right: parent.right; width: 28; iconName: 'close'; enabled: line.loaded !== '' || line.mixed; onClicked: { line.loaded = ' '; line.push('') } }
-            FileDialog {
-                id: dialog
-                nameFilters: ['图片 (*.png *.jpg *.gif *.svg)', 'All files (*)']
-                onAccepted: line.push(dialog.file.toString())
+            Rectangle {
+                width: 48; height: 48
+                radius: Theme.radius
+                color: Theme.header
+                border.color: Theme.border
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    fillMode: Image.PreserveAspectFit
+                    source: line.loaded ? Store.imageUrl(line.loaded) : ''
+                }
+                Icon { anchors.centerIn: parent; visible: line.loaded === ''; symbol: 'image'; color: Theme.off }
+            }
+            AppButton { x: 56; y: 10; iconName: 'open'; text: line.mixed ? '多个值' : '图库'; onClicked: form.pickImage(line.field.key) }
+            AppButton { anchors.right: parent.right; y: 10; width: 28; iconName: 'close'; enabled: line.loaded !== '' || line.mixed; onClicked: { line.loaded = ' '; line.push('') } }
+        }
+    }
+    Component {
+        id: states
+        //每行: 条件, 以及 field.columns 指定的文字/颜色/图片
+        Column {
+            id: list
+            spacing: 4
+            height: implicitHeight
+            property var rows: []
+            property string current
+            readonly property var columns: line.field.columns
+            function has(name) { return columns.indexOf(name) >= 0 }
+            //内容没变时不重建各行, 否则正在点击的按钮会被销毁
+            function show(value) {
+                if(value === current) return
+                current = value
+                rows = JSON.parse(value || '[]')
+            }
+            function submit(next) {
+                var text = JSON.stringify(next)
+                show(text)
+                line.push(text)
+            }
+            function change(index, key, value) {
+                if(rows[index][key] === value) return
+                var next = JSON.parse(current)
+                next[index][key] = value
+                submit(next)
+            }
+            function remove(index) {
+                var next = JSON.parse(current)
+                next.splice(index, 1)
+                submit(next)
+            }
+            Repeater {
+                model: list.rows
+                RowLayout {
+                    width: list.width
+                    height: 36
+                    spacing: 4
+                    Label { text: '值'; color: Theme.dim; font.pixelSize: Theme.smallSize }
+                    AppField {
+                        Layout.fillWidth: !list.has('text')
+                        Layout.preferredWidth: 62
+                        text: modelData.when
+                        font.family: Theme.mono
+                        invalid: Rules.parse(text) === null
+                        placeholderText: '1  >=80'
+                        onEditingFinished: list.change(index, 'when', text)
+                    }
+                    AppField {
+                        visible: list.has('text')
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 60
+                        text: modelData.text || ''
+                        placeholderText: '文字'
+                        onEditingFinished: list.change(index, 'text', text)
+                    }
+                    Rectangle {
+                        visible: list.has('color')
+                        Layout.preferredWidth: 28
+                        Layout.preferredHeight: 28
+                        radius: Theme.radius
+                        color: modelData.color || 'transparent'
+                        border.color: Theme.off
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: rowColors.open() }
+                        ColorPopup { id: rowColors; y: 30; onPicked: list.change(index, 'color', value) }
+                    }
+                    Rectangle {
+                        visible: list.has('image')
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 36
+                        radius: Theme.radius
+                        color: Theme.header
+                        border.color: modelData.image ? Theme.border : Theme.fault
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            fillMode: Image.PreserveAspectFit
+                            source: modelData.image ? Store.imageUrl(modelData.image) : ''
+                        }
+                        Icon { anchors.centerIn: parent; visible: !modelData.image; symbol: 'image'; color: Theme.off }
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: form.pickState(line.field.key, index) }
+                    }
+                    AppButton {
+                        Layout.preferredWidth: 28
+                        iconName: 'delete'
+                        onClicked: list.remove(index)
+                    }
+                }
+            }
+            AppButton {
+                iconName: 'add'
+                text: line.mixed ? '多个值, 重新设置' : '添加'
+                onClicked: {
+                    var next = JSON.parse(list.current || '[]')
+                    var row = {when: String(next.length)}
+                    if(list.has('text')) row.text = ''
+                    if(list.has('color')) row.color = '#dc2626'
+                    if(list.has('image')) row.image = ''
+                    list.submit(next.concat([row]))
+                }
             }
         }
     }

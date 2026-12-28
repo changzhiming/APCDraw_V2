@@ -110,7 +110,7 @@ void Engine::loadAlarms(const ProjectDb &project)
         if (m_tags.contains(tag))
             m_alarms.addRule(tag, rule);
         else
-            qWarning() << "报警" << rule.name << "引用了不存在的标签" << tag;
+            qWarning() << "报警" << rule.name << "引用了不存在的变量" << tag;
     }
 }
 
@@ -151,7 +151,7 @@ void Engine::loadDevices(const ProjectDb &project, const QString &pluginDir)
         m_devices.append(device);
     }
     for (auto it = tags.cbegin(); it != tags.cend(); ++it) {
-        qWarning() << it->size() << "个标签引用了不存在的设备" << it.key();
+        qWarning() << it->size() << "个变量引用了不存在的设备" << it.key();
         for (const TagDef &def : *it)
             m_tags[def.name].quality = QualityConfig;
     }
@@ -168,7 +168,7 @@ void Engine::start()
         if (tag.def.history == "周期")
             periodic[tag.def.historyPeriod].append(name);
     }
-    //相同周期的标签共用一个定时器
+    //相同周期的变量共用一个定时器
     for (auto it = periodic.cbegin(); it != periodic.cend(); ++it) {
         QTimer *timer = new QTimer(this);
         const QStringList names = it.value();
@@ -332,9 +332,9 @@ QString Engine::write(const QString &name, const QVariant &input, const QString 
 {
     auto it = m_tags.find(name);
     if (it == m_tags.end())
-        return "标签不存在: " + name;
+        return "变量不存在: " + name;
     if (!it->def.writable)
-        return name + " 是只读标签";
+        return name + " 是只读变量";
 
     bool ok = false;
     double value = input.type() == QVariant::Bool ? double(input.toBool()) : input.toString().trimmed().toDouble(&ok);

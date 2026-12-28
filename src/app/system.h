@@ -19,6 +19,9 @@ public:
     //用同目录的 apcrun 正式运行工程
     Q_INVOKABLE bool runProject(const QString &path) const;
 
+    //文件夹 (含子文件夹) 里的图片, 返回 file: 地址
+    Q_INVOKABLE QStringList imageFiles(const QUrl &folder) const;
+
     Q_INVOKABLE QString localPath(const QUrl &url) const { return url.toLocalFile(); }
     Q_INVOKABLE QString readText(const QUrl &url) const;
     Q_INVOKABLE bool writeText(const QUrl &url, const QString &text) const;

@@ -1,5 +1,6 @@
 #include "system.h"
 #include <QCoreApplication>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
@@ -39,6 +40,19 @@ void System::addRecentProject(const QString &path)
 bool System::runProject(const QString &path) const
 {
     return QProcess::startDetached(QCoreApplication::applicationDirPath() + "/apcrun", {path});
+}
+
+QStringList System::imageFiles(const QUrl &folder) const
+{
+    QStringList result;
+    if (folder.toLocalFile().isEmpty())
+        return result;
+    QDirIterator it(folder.toLocalFile(), {"*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.svg"},
+                    QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext())
+        result.append(QUrl::fromLocalFile(it.next()).toString());
+    result.sort();
+    return result;
 }
 
 QString System::readText(const QUrl &url) const

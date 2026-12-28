@@ -1,6 +1,6 @@
 import QtQuick 2.14
 
-//电机和水泵, 运行时叶轮旋转
+//电机, 水泵和风机, 运行时叶轮旋转
 CanvasVisual {
     NumberAnimation on angle {
         from: 0; to: Math.PI * 2; duration: 1200; loops: Animation.Infinite
@@ -18,13 +18,14 @@ CanvasVisual {
         c.fillStyle = stateColor
         circle(c, cx, cy, r * 0.66)
         c.fillStyle = '#ffffff'
-        for(var k = 0; k < 3; k++) {
-            var a = angle + k * Math.PI * 2 / 3
+        var blades = control.type === '风机' ? 5 : 3
+        for(var k = 0; k < blades; k++) {
+            var a = angle + k * Math.PI * 2 / blades
             polygon(c, [cx, cy, cx + r * 0.55 * Math.cos(a), cy + r * 0.55 * Math.sin(a),
                         cx + r * 0.4 * Math.cos(a + 0.6), cy + r * 0.4 * Math.sin(a + 0.6)])
         }
         circle(c, cx, cy, r * 0.17)
-        if(!pump) {
+        if(control.type === '电机') {
             c.fillStyle = '#334155'; c.font = 'bold ' + Math.round(r * 0.22) + 'px sans-serif'; c.textAlign = 'center'
             c.fillText('M', cx, cy + r * 0.08)
         }

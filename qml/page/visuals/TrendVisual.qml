@@ -5,7 +5,7 @@ import "../../shared"
 import "../../shared/Script.js" as GB
 import "../../components"
 
-//实时/历史趋势: 绑定多个标签用分号分隔; 滚轮缩放, 拖动平移, 悬停显示游标值
+//实时/历史趋势: 绑定多个变量用分号分隔; 滚轮缩放, 拖动平移, 悬停显示游标值
 Rectangle {
     id: root
     property var control
@@ -120,7 +120,7 @@ Rectangle {
                 c.fillStyle = '#1f2937'; c.textAlign = 'right'
                 c.fillText(Qt.formatDateTime(new Date(cursor), 'MM-dd hh:mm:ss'), width - 8, 13)
             }
-            if(root.tags.length === 0) { c.fillStyle = '#6b7280'; c.textAlign = 'center'; c.fillText('趋势图: 请绑定标签', width / 2, height / 2) }
+            if(root.tags.length === 0) { c.fillStyle = '#6b7280'; c.textAlign = 'center'; c.fillText('趋势图: 请绑定变量', width / 2, height / 2) }
         }
 
         MouseArea {

@@ -21,7 +21,7 @@ int main(int argc, char *argv[])
     QCommandLineParser parser;
     parser.setApplicationDescription("运行 APCDraw 保存的组态工程");
     parser.addHelpOption();
-    const QCommandLineOption debugOption("debug", "调试模式: 显示标签监视");
+    const QCommandLineOption debugOption("debug", "调试模式: 显示变量监视");
     parser.addOption(debugOption);
     parser.addPositionalArgument("project", "工程文件 (*.apc)", "[project]");
     parser.process(app);

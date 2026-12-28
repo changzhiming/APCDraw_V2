@@ -21,7 +21,7 @@ struct TagState
     qint64 time = 0;                //最近一次采集成功的时间, 0 为从未成功
 };
 
-//运行引擎: 管理驱动, 标签, 报警和历史, 不涉及界面. 在采集线程创建和运行, 界面通过 Runtime 访问
+//运行引擎: 管理驱动, 变量, 报警和历史, 不涉及界面. 在采集线程创建和运行, 界面通过 Runtime 访问
 class Engine : public QObject
 {
     Q_OBJECT
@@ -34,7 +34,7 @@ public:
     void start();
     void stop();
 
-    //以下五个可在任意线程调用 (加载后标签定义不再变化)
+    //以下五个可在任意线程调用 (加载后变量定义不再变化)
     TagState state(const QString &tag) const;
     QVariant value(const QString &tag) const { return state(tag).value; }
     const TagDef *definition(const QString &tag) const; //不存在时为 null

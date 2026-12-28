@@ -18,6 +18,7 @@ AppWindow {
     readonly property alias tableEditor: tableEditor
     readonly property alias deviceDialog: deviceDialog
     readonly property alias snapshotDialog: snapshotDialog
+    readonly property alias imageLibrary: imageLibrary
     readonly property bool hasPage: editor.current !== null
     readonly property bool hasSelection: editor.selection.length > 0
 
@@ -64,7 +65,7 @@ AppWindow {
     }
     function removeDevice(name) {
         var count = Project.readAll('tag').filter(function(t) { return t.device === name }).length
-        confirmDialog.ask('删除设备 "' + name + '"?' + (count ? '\n有 ' + count + ' 个标签正在使用它, 删除后需要重新指定设备。' : ''), function() {
+        confirmDialog.ask('删除设备 "' + name + '"?' + (count ? '\n有 ' + count + ' 个变量正在使用它, 删除后需要重新指定设备。' : ''), function() {
             editor.step()
             Project.removeDevice(name)
         })
@@ -75,7 +76,7 @@ AppWindow {
     function editTags() {
         editor.step()
         var devices = Project.deviceNames()
-        tableEditor.edit({title: '标签管理', icon: 'tag', noun: '标签', csv: true,
+        tableEditor.edit({title: '变量管理', icon: 'tag', noun: '变量', csv: true,
             fields: Schema.tagFields(devices), columns: Schema.tagColumns, rows: Project.readAll('tag'),
             validate: function(rows) { return Schema.checkTags(rows, devices) }, apply: function(rows) {
                 var renamed = {}, changed = false
@@ -90,14 +91,14 @@ AppWindow {
                 warnMissingTags(rows)
             }})
     }
-    //删除标签后提示仍在引用它的控件和报警
+    //删除变量后提示仍在引用它的控件和报警
     function warnMissingTags(rows) {
         var known = Object.create(null)
         rows.forEach(function(r) { known[r.name] = true })
         var used = editor.boundTags()
         Project.readAll('alarm').forEach(function(a) { used[a.tag] = true })
         var missing = Object.keys(used).filter(function(name) { return !known[name] })
-        if(missing.length) showMessage('控件或报警仍在引用不存在的标签: ' + missing.slice(0, 5).join(', ') + (missing.length > 5 ? ' 等' : ''))
+        if(missing.length) showMessage('控件或报警仍在引用不存在的变量: ' + missing.slice(0, 5).join(', ') + (missing.length > 5 ? ' 等' : ''))
     }
     function editAlarms() {
         editor.step()
@@ -167,9 +168,10 @@ AppWindow {
     Action { id: zoomOutAction; text: '缩小'; shortcut: 'Ctrl+-'; icon.source: 'qrc:/icons/zoom-out.svg'; enabled: true; onTriggered: canvas.setZoom(canvas.zoom / 1.2) }
     Action { id: zoomResetAction; text: '实际大小'; shortcut: 'Ctrl+0'; icon.source: 'qrc:/icons/zoom-reset.svg'; enabled: true; onTriggered: canvas.setZoom(1) }
     Action { id: deviceAction; text: '新建设备'; icon.source: 'qrc:/icons/device.svg'; enabled: Project.isOpen; onTriggered: deviceDialog.edit('') }
-    Action { id: tagAction; text: '标签管理'; icon.source: 'qrc:/icons/tag.svg'; enabled: Project.isOpen; onTriggered: window.editTags() }
+    Action { id: tagAction; text: '变量管理'; icon.source: 'qrc:/icons/tag.svg'; enabled: Project.isOpen; onTriggered: window.editTags() }
     Action { id: alarmAction; text: '报警配置'; icon.source: 'qrc:/icons/bell.svg'; enabled: Project.isOpen; onTriggered: window.editAlarms() }
     Action { id: userAction; text: '用户权限'; icon.source: 'qrc:/icons/users.svg'; enabled: Project.isOpen; onTriggered: window.editUsers() }
+    Action { id: libraryAction; text: '图库'; icon.source: 'qrc:/icons/image.svg'; enabled: Project.isOpen; onTriggered: imageLibrary.manage() }
     Action { id: snapAction; text: '网格吸附'; icon.source: 'qrc:/icons/grid.svg'; checkable: true; checked: true; onToggled: editor.snap = checked ? 10 : 0 }
 
     Shortcut { sequence: 'Ctrl+A'; onActivated: editor.selectAll() }
@@ -237,6 +239,8 @@ AppWindow {
             MenuItem { action: tagAction }
             MenuItem { action: alarmAction }
             MenuItem { action: userAction }
+            MenuSeparator {}
+            MenuItem { action: libraryAction }
         }
     }
 
@@ -254,7 +258,7 @@ AppWindow {
                     undoAction, redoAction, null, newPageAction, null, copyAction, pasteAction, deleteAction, null,
                     leftAction, rightAction, topAction, bottomAction, horizontalAction, verticalAction, null,
                     frontAction, backAction, snapAction, null, zoomInAction, zoomOutAction, zoomResetAction, null,
-                    deviceAction, tagAction, alarmAction, userAction, null, runAction]
+                    deviceAction, tagAction, alarmAction, userAction, libraryAction, null, runAction]
                 Loader {
                     property var entry: modelData
                     sourceComponent: entry ? button : separator
@@ -327,6 +331,8 @@ AppWindow {
     }
     PropertyPanel {
         id: properties
+        objectName: 'properties'
+        picker: imageLibrary
         editor: editor
         width: 320
         anchors.right: parent.right
@@ -353,6 +359,7 @@ AppWindow {
     }
 
     TableEditor { id: tableEditor }
+    ImageLibrary { id: imageLibrary; editor: editor }
     SnapshotDialog {
         id: snapshotDialog
         onRestored: { window.opened(); window.showMessage('已恢复') }
