@@ -1,0 +1,418 @@
+import QtQuick 2.14
+import Qt.labs.platform 1.1
+import QtQuick.Controls 2.14
+import QtQuick.Layouts 1.14
+import App.Native 1.0
+import "../shared"
+import "../shared/Schema.js" as Schema
+import "../shared/Registry.js" as Registry
+import "../components"
+
+AppWindow {
+    id: window
+
+    property var recent: []
+    property var pendingAction: null
+    readonly property alias editor: editor
+    readonly property alias canvas: canvas
+    readonly property alias tableEditor: tableEditor
+    readonly property alias deviceDialog: deviceDialog
+    readonly property alias snapshotDialog: snapshotDialog
+    readonly property bool hasPage: editor.current !== null
+    readonly property bool hasSelection: editor.selection.length > 0
+
+    width: 1440
+    height: 900
+    title: '组态编辑 - ' + (Project.isOpen ? Project.path + (editor.modified ? ' *' : '') : '未打开工程')
+
+    //---- 工程操作 ----
+    function commit() { editor.forceActiveFocus() }
+    //有未保存修改时先询问
+    function guard(action) {
+        commit()
+        if(!editor.modified) return action()
+        pendingAction = action
+        unsavedDialog.open()
+    }
+    function opened() {
+        System.addRecentProject(Project.path)
+        recent = System.recentProjects()
+        editor.reload()
+        sidebar.refreshDevices()
+        properties.rebuild()
+    }
+    function openPath(path) {
+        if(Store.open(path)) opened()
+        else showMessage('打开工程失败')
+    }
+    function createPath(path) {
+        if(Store.create(path)) opened()
+        else showMessage('创建工程失败')
+    }
+    function save() {
+        commit()
+        return editor.save()
+    }
+    //先写入新文件再保存, 原工程保持上次保存的内容
+    function saveAs(path) {
+        commit()
+        if(!Store.saveAs(path)) return showMessage('另存失败')
+        editor.save()
+        System.addRecentProject(Project.path)
+        recent = System.recentProjects()
+    }
+    function run() {
+        if(save() && !System.runProject(Project.path)) showMessage('无法启动 apcrun')
+    }
+    function removeDevice(name) {
+        var count = Project.readAll('tag').filter(function(t) { return t.device === name }).length
+        confirmDialog.ask('删除设备 "' + name + '"?' + (count ? '\n有 ' + count + ' 个标签正在使用它, 删除后需要重新指定设备。' : ''), function() {
+            Project.removeDevice(name)
+            sidebar.refreshDevices()
+        })
+    }
+
+    //---- 数据配置 ----
+    function editTags() {
+        var devices = Project.deviceNames()
+        tableEditor.edit({title: '标签管理', icon: 'tag', noun: '标签', csv: true,
+            fields: Schema.tagFields(devices), columns: Schema.tagColumns, rows: Project.readAll('tag'),
+            validate: function(rows) { return Schema.checkTags(rows, devices) }, apply: function(rows) {
+                var renamed = {}, changed = false
+                rows.forEach(function(r) { if(r._orig && r._orig !== r.name) { renamed[r._orig] = r.name; changed = true } })
+                Project.writeAll('tag', rows)
+                if(changed) {
+                    Project.writeAll('alarm', Project.readAll('alarm').map(function(a) {
+                        return renamed.hasOwnProperty(a.tag) ? Object.assign(a, {tag: renamed[a.tag]}) : a
+                    }))
+                    editor.renameTags(renamed)
+                    editor.save()
+                }
+                properties.rebuild()
+                warnMissingTags(rows)
+            }})
+    }
+    //删除标签后提示仍在引用它的控件和报警
+    function warnMissingTags(rows) {
+        var known = Object.create(null)
+        rows.forEach(function(r) { known[r.name] = true })
+        var used = editor.boundTags()
+        Project.readAll('alarm').forEach(function(a) { used[a.tag] = true })
+        var missing = Object.keys(used).filter(function(name) { return !known[name] })
+        if(missing.length) showMessage('控件或报警仍在引用不存在的标签: ' + missing.slice(0, 5).join(', ') + (missing.length > 5 ? ' 等' : ''))
+    }
+    function editAlarms() {
+        var tags = Project.readAll('tag').map(function(t) { return t.name })
+        tableEditor.edit({title: '报警配置', icon: 'bell', noun: '报警', csv: true, fields: Schema.alarmFields(tags), columns: Schema.alarmColumns,
+            rows: Project.readAll('alarm'), validate: Schema.checkAlarms,
+            apply: function(rows) { Project.writeAll('alarm', rows) }})
+    }
+    function editUsers() {
+        tableEditor.edit({title: '用户权限', icon: 'users', noun: '用户', fields: Schema.userFields, columns: Schema.userColumns,
+            rows: Project.readAll('user'), validate: Schema.checkUsers, apply: function(rows) {
+                Project.writeAll('user', rows.map(function(r) {
+                    var user = {name: r.name, role: r.role, salt: r.salt, hash: r.hash}
+                    if(r.password) {
+                        user.salt = System.randomSalt()
+                        user.hash = System.hashPassword(r.password, user.salt)
+                    }
+                    return user
+                }))
+            }})
+    }
+
+    Component.onCompleted: {
+        editor.host = canvas.host
+        recent = System.recentProjects()
+        if(recent.length) openPath(recent[0])
+    }
+    onClosing: {
+        commit()
+        if(editor.modified) {
+            close.accepted = false
+            guard(Qt.quit)
+        }
+    }
+
+    Editor {
+        id: editor
+        focus: true
+        onMessage: window.showMessage(text)
+        onContextMenuRequested: contextMenu.popup()
+    }
+
+    //---- 动作 ----
+    Action { id: newAction; text: '新建工程'; shortcut: 'Ctrl+N'; icon.source: 'qrc:/icons/new.svg'; enabled: true; onTriggered: window.guard(function() { newDialog.open() }) }
+    Action { id: openAction; text: '打开工程'; shortcut: 'Ctrl+O'; icon.source: 'qrc:/icons/open.svg'; enabled: true; onTriggered: window.guard(function() { openDialog.open() }) }
+    Action { id: saveAction; text: '保存工程'; shortcut: 'Ctrl+S'; icon.source: 'qrc:/icons/save.svg'; enabled: Project.isOpen; onTriggered: window.save() }
+    Action { id: saveAsAction; text: '另存为'; shortcut: 'Ctrl+Shift+S'; icon.source: 'qrc:/icons/save-as.svg'; enabled: Project.isOpen; onTriggered: saveAsDialog.open() }
+    Action { id: restoreAction; text: '恢复历史版本'; icon.source: 'qrc:/icons/history.svg'; enabled: Project.isOpen; onTriggered: window.guard(function() { snapshotDialog.show() }) }
+    Action { id: exitAction; text: '退出'; icon.source: 'qrc:/icons/exit.svg'; enabled: true; onTriggered: window.close() }
+    Action { id: newPageAction; text: '新建窗口'; shortcut: 'Ctrl+W'; icon.source: 'qrc:/icons/window.svg'; enabled: Project.isOpen; onTriggered: editor.addPage() }
+    Action { id: undoAction; text: '撤销'; shortcut: 'Ctrl+Z'; icon.source: 'qrc:/icons/undo.svg'; enabled: editor.canUndo; onTriggered: editor.undo() }
+    Action { id: redoAction; text: '重做'; shortcut: 'Ctrl+Y'; icon.source: 'qrc:/icons/redo.svg'; enabled: editor.canRedo; onTriggered: editor.redo() }
+    Action { id: runAction; text: '运行工程'; shortcut: 'F5'; icon.source: 'qrc:/icons/live.svg'; enabled: Project.isOpen; onTriggered: window.run() }
+    Action { id: copyAction; text: '复制'; shortcut: 'Ctrl+C'; icon.source: 'qrc:/icons/copy.svg'; enabled: window.hasSelection; onTriggered: editor.copy() }
+    Action { id: pasteAction; text: '粘贴'; shortcut: 'Ctrl+V'; icon.source: 'qrc:/icons/paste.svg'; enabled: window.hasPage && editor.clipboard.length > 0; onTriggered: editor.paste() }
+    Action { id: deleteAction; text: '删除'; shortcut: 'Del'; icon.source: 'qrc:/icons/delete.svg'; enabled: window.hasSelection; onTriggered: editor.deleteSelection() }
+    Action { id: leftAction; text: '左对齐'; shortcut: 'Ctrl+Alt+L'; icon.source: 'qrc:/icons/align-left.svg'; enabled: window.hasSelection; onTriggered: editor.align('left') }
+    Action { id: rightAction; text: '右对齐'; shortcut: 'Ctrl+Alt+R'; icon.source: 'qrc:/icons/align-right.svg'; enabled: window.hasSelection; onTriggered: editor.align('right') }
+    Action { id: topAction; text: '上对齐'; shortcut: 'Ctrl+Alt+T'; icon.source: 'qrc:/icons/align-top.svg'; enabled: window.hasSelection; onTriggered: editor.align('top') }
+    Action { id: bottomAction; text: '下对齐'; shortcut: 'Ctrl+Alt+B'; icon.source: 'qrc:/icons/align-bottom.svg'; enabled: window.hasSelection; onTriggered: editor.align('bottom') }
+    Action { id: horizontalAction; text: '水平分布'; shortcut: 'Ctrl+Alt+H'; icon.source: 'qrc:/icons/distribute-h.svg'; enabled: window.hasSelection; onTriggered: editor.align('horizontal') }
+    Action { id: verticalAction; text: '垂直分布'; shortcut: 'Ctrl+Alt+V'; icon.source: 'qrc:/icons/distribute-v.svg'; enabled: window.hasSelection; onTriggered: editor.align('vertical') }
+    Action { id: frontAction; text: '置顶'; icon.source: 'qrc:/icons/front.svg'; enabled: window.hasSelection; onTriggered: editor.layer(true) }
+    Action { id: backAction; text: '置底'; icon.source: 'qrc:/icons/back.svg'; enabled: window.hasSelection; onTriggered: editor.layer(false) }
+    Action { id: zoomInAction; text: '放大'; shortcut: 'Ctrl+='; icon.source: 'qrc:/icons/zoom-in.svg'; enabled: true; onTriggered: canvas.setZoom(canvas.zoom * 1.2) }
+    Action { id: zoomOutAction; text: '缩小'; shortcut: 'Ctrl+-'; icon.source: 'qrc:/icons/zoom-out.svg'; enabled: true; onTriggered: canvas.setZoom(canvas.zoom / 1.2) }
+    Action { id: zoomResetAction; text: '实际大小'; shortcut: 'Ctrl+0'; icon.source: 'qrc:/icons/zoom-reset.svg'; enabled: true; onTriggered: canvas.setZoom(1) }
+    Action { id: deviceAction; text: '新建设备'; icon.source: 'qrc:/icons/device.svg'; enabled: Project.isOpen; onTriggered: deviceDialog.edit('') }
+    Action { id: tagAction; text: '标签管理'; icon.source: 'qrc:/icons/tag.svg'; enabled: Project.isOpen; onTriggered: window.editTags() }
+    Action { id: alarmAction; text: '报警配置'; icon.source: 'qrc:/icons/bell.svg'; enabled: Project.isOpen; onTriggered: window.editAlarms() }
+    Action { id: userAction; text: '用户权限'; icon.source: 'qrc:/icons/users.svg'; enabled: Project.isOpen; onTriggered: window.editUsers() }
+    Action { id: snapAction; text: '网格吸附'; icon.source: 'qrc:/icons/grid.svg'; checkable: true; checked: true; onToggled: editor.snap = checked ? 10 : 0 }
+
+    Shortcut { sequence: 'Ctrl+A'; onActivated: editor.selectAll() }
+    Shortcut { sequence: 'Escape'; onActivated: { editor.tool = ''; editor.setSelection([]) } }
+    Shortcut { sequence: 'Left'; onActivated: editor.nudge(-1, 0) }
+    Shortcut { sequence: 'Right'; onActivated: editor.nudge(1, 0) }
+    Shortcut { sequence: 'Up'; onActivated: editor.nudge(0, -1) }
+    Shortcut { sequence: 'Down'; onActivated: editor.nudge(0, 1) }
+
+    menuBar: MenuBar {
+        background: Rectangle { color: Theme.panel }
+        Menu {
+            title: '文件(&F)'
+            MenuItem { action: newAction }
+            MenuItem { action: openAction }
+            Menu {
+                id: recentMenu
+                title: '最近工程'
+                Instantiator {
+                    model: window.recent
+                    delegate: MenuItem { icon.source: 'qrc:/icons/project.svg'; text: modelData; onTriggered: window.guard(function() { window.openPath(modelData) }) }
+                    onObjectAdded: recentMenu.insertItem(index, object)
+                    onObjectRemoved: recentMenu.removeItem(object)
+                }
+            }
+            MenuItem { action: saveAction }
+            MenuItem { action: saveAsAction }
+            MenuItem { action: restoreAction }
+            MenuSeparator {}
+            MenuItem { action: runAction }
+            MenuSeparator {}
+            MenuItem { action: exitAction }
+        }
+        Menu {
+            title: '编辑(&E)'
+            MenuItem { action: undoAction }
+            MenuItem { action: redoAction }
+            MenuSeparator {}
+            MenuItem { action: copyAction }
+            MenuItem { action: pasteAction }
+            MenuItem { action: deleteAction }
+            MenuSeparator {}
+            MenuItem { action: leftAction }
+            MenuItem { action: rightAction }
+            MenuItem { action: topAction }
+            MenuItem { action: bottomAction }
+            MenuItem { action: horizontalAction }
+            MenuItem { action: verticalAction }
+        }
+        Menu {
+            title: '画面(&P)'
+            MenuItem { action: newPageAction }
+            MenuSeparator {}
+            MenuItem { action: frontAction }
+            MenuItem { action: backAction }
+            MenuItem { action: snapAction }
+            MenuSeparator {}
+            MenuItem { action: zoomInAction }
+            MenuItem { action: zoomOutAction }
+            MenuItem { action: zoomResetAction }
+        }
+        Menu {
+            title: '数据(&T)'
+            MenuItem { action: deviceAction }
+            MenuItem { action: tagAction }
+            MenuItem { action: alarmAction }
+            MenuItem { action: userAction }
+        }
+    }
+
+    header: Rectangle {
+        implicitHeight: 42
+        color: Theme.panel
+        Rectangle { width: parent.width; height: 1; color: Theme.border }
+        Rectangle { width: parent.width; height: 1; anchors.bottom: parent.bottom; color: Theme.border }
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            x: 8
+            spacing: 2
+            Repeater {
+                model: [newAction, openAction, saveAction, saveAsAction, restoreAction, null,
+                    undoAction, redoAction, null, newPageAction, null, copyAction, pasteAction, deleteAction, null,
+                    leftAction, rightAction, topAction, bottomAction, horizontalAction, verticalAction, null,
+                    frontAction, backAction, snapAction, null, zoomInAction, zoomOutAction, zoomResetAction, null,
+                    deviceAction, tagAction, alarmAction, userAction, null, runAction]
+                Loader {
+                    property var entry: modelData
+                    sourceComponent: entry ? button : separator
+                }
+            }
+        }
+    }
+    Component {
+        id: button
+        ToolBtn {
+            action: parent.entry
+            text: ''
+            icon.source: parent.entry.icon.source
+            icon.color: foreground
+            tip: parent.entry.text + (parent.entry.shortcut ? ' (' + parent.entry.shortcut + ')' : '')
+        }
+    }
+    Component {
+        id: separator
+        Item {
+            implicitWidth: 11
+            implicitHeight: 32
+            Rectangle { x: 5; y: 6; width: 1; height: 20; color: Theme.border }
+        }
+    }
+
+    footer: Rectangle {
+        implicitHeight: 28
+        color: Theme.header
+        Rectangle { width: parent.width; height: 1; color: Theme.border }
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            x: 10
+            spacing: 24
+            Row {
+                spacing: 6
+                Led { anchors.verticalCenter: parent.verticalCenter; color: !Project.isOpen ? Theme.off : editor.modified ? Theme.warn : Theme.ok }
+                Label { text: !Project.isOpen ? '无工程' : editor.modified ? '未保存' : '已保存' }
+            }
+            Row {
+                spacing: 6
+                Icon { anchors.verticalCenter: parent.verticalCenter; size: 14; symbol: editor.tool ? Registry.icons[editor.tool] : 'pointer' }
+                Label { text: editor.tool || '选择' }
+            }
+            Row {
+                spacing: 6
+                Icon { anchors.verticalCenter: parent.verticalCenter; size: 14; symbol: 'zoom-in' }
+                Label { text: Math.round(canvas.zoom * 100) + '%' }
+            }
+            Label { anchors.verticalCenter: parent.verticalCenter; text: '已选 ' + editor.selection.length; color: Theme.dim }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                readonly property var one: editor.selection.length === 1 && editor.revision >= 0 ? editor.selection[0] : null
+                text: one ? 'X ' + Math.round(one.x) + '  Y ' + Math.round(one.y) + '  W ' + Math.round(one.width) + '  H ' + Math.round(one.height) : ''
+                font.family: Theme.mono
+                color: Theme.accent
+            }
+        }
+    }
+
+    Sidebar {
+        id: sidebar
+        editor: editor
+        width: 250
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        onEditDevice: deviceDialog.edit(name)
+        onDeleteDevice: window.removeDevice(name)
+    }
+    PropertyPanel {
+        id: properties
+        editor: editor
+        width: 320
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+    }
+    EditorCanvas {
+        id: canvas
+        editor: editor
+        anchors.left: sidebar.right
+        anchors.right: properties.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+    }
+
+    Menu {
+        id: contextMenu
+        MenuItem { action: copyAction }
+        MenuItem { action: pasteAction }
+        MenuItem { action: deleteAction }
+        MenuSeparator {}
+        MenuItem { action: frontAction }
+        MenuItem { action: backAction }
+    }
+
+    TableEditor { id: tableEditor }
+    SnapshotDialog {
+        id: snapshotDialog
+        onRestored: { window.opened(); window.showMessage('已恢复') }
+    }
+    DeviceDialog {
+        id: deviceDialog
+        onSaved: { sidebar.refreshDevices(); properties.rebuild() }
+    }
+    AppDialog {
+        id: confirmDialog
+        property var action
+        function ask(text, callback) { question.text = text; action = callback; open() }
+        title: '请确认'
+        iconName: 'warning'
+        contentItem: ColumnLayout {
+            spacing: 16
+            Label { id: question }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                AppButton { text: '取消'; onClicked: confirmDialog.close() }
+                AppButton { iconName: 'delete'; text: '删除'; primary: true; onClicked: { confirmDialog.close(); confirmDialog.action() } }
+            }
+        }
+    }
+    AppDialog {
+        id: unsavedDialog
+        title: '未保存的修改'
+        iconName: 'save'
+        contentItem: ColumnLayout {
+            spacing: 16
+            Label { text: '当前工程有未保存的修改' }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                AppButton { iconName: 'save'; text: '保存'; primary: true; onClicked: { unsavedDialog.close(); if(editor.save()) window.pendingAction() } }
+                AppButton { iconName: 'delete'; text: '放弃修改'; onClicked: { unsavedDialog.close(); editor.modified = false; window.pendingAction() } }
+                AppButton { iconName: 'close'; text: '取消'; onClicked: unsavedDialog.close() }
+            }
+        }
+    }
+
+    FileDialog {
+        id: openDialog
+        nameFilters: ['工程 (*.apc)', 'All files (*)']
+        folder: StandardPaths.writableLocation(StandardPaths.DesktopLocation)
+        onAccepted: window.openPath(System.localPath(file))
+    }
+    FileDialog {
+        id: newDialog
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: 'apc'
+        nameFilters: ['工程 (*.apc)']
+        folder: StandardPaths.writableLocation(StandardPaths.DesktopLocation)
+        onAccepted: window.createPath(System.localPath(file))
+    }
+    FileDialog {
+        id: saveAsDialog
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: 'apc'
+        nameFilters: ['工程 (*.apc)']
+        onAccepted: {
+            window.saveAs(System.localPath(file))
+        }
+    }
+}

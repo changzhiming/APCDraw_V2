@@ -1,0 +1,33 @@
+#ifndef SYSTEM_H
+#define SYSTEM_H
+
+#include <QObject>
+#include <QStringList>
+#include <QUrl>
+
+//与工程无关的系统功能: 最近工程, 文本文件, 密码
+class System : public QObject
+{
+    Q_OBJECT
+
+public:
+    using QObject::QObject;
+
+    Q_INVOKABLE QStringList recentProjects() const;
+    Q_INVOKABLE void addRecentProject(const QString &path);
+
+    //用同目录的 apcrun 正式运行工程
+    Q_INVOKABLE bool runProject(const QString &path) const;
+
+    Q_INVOKABLE QString localPath(const QUrl &url) const { return url.toLocalFile(); }
+    Q_INVOKABLE QString readText(const QUrl &url) const;
+    Q_INVOKABLE bool writeText(const QUrl &url, const QString &text) const;
+
+    Q_INVOKABLE QString randomSalt() const;
+    Q_INVOKABLE QString hashPassword(const QString &password, const QString &salt) const;
+};
+
+//注册 QML 单例 App.Native 1.0: Store, System
+void registerQmlTypes();
+
+#endif // SYSTEM_H

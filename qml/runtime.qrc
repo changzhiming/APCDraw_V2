@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/">
+        <file>runtime/AlarmDialog.qml</file>
+        <file>runtime/LogDialog.qml</file>
+        <file>runtime/LoginDialog.qml</file>
+        <file>runtime/Main.qml</file>
+        <file>runtime/TagMonitor.qml</file>
+    </qresource>
+</RCC>

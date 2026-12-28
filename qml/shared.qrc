@@ -1,0 +1,41 @@
+<RCC>
+    <qresource prefix="/">
+        <file>shared/Csv.js</file>
+        <file>shared/Project.qml</file>
+        <file>shared/Registry.js</file>
+        <file>shared/Schema.js</file>
+        <file>shared/Script.js</file>
+        <file>shared/Theme.qml</file>
+        <file>shared/qmldir</file>
+        <file>components/AppButton.qml</file>
+        <file>components/AppComboBox.qml</file>
+        <file>components/AppDialog.qml</file>
+        <file>components/AppField.qml</file>
+        <file>components/AppSwitch.qml</file>
+        <file>components/AppWindow.qml</file>
+        <file>components/FormField.qml</file>
+        <file>components/FormView.qml</file>
+        <file>components/Icon.qml</file>
+        <file>components/Led.qml</file>
+        <file>components/ListRow.qml</file>
+        <file>components/Panel.qml</file>
+        <file>components/ToolBtn.qml</file>
+        <file>page/ControlItem.qml</file>
+        <file>page/DataBinding.qml</file>
+        <file>page/PageView.qml</file>
+        <file>page/visuals/ButtonVisual.qml</file>
+        <file>page/visuals/CanvasVisual.qml</file>
+        <file>page/visuals/DigitsVisual.qml</file>
+        <file>page/visuals/GaugeVisual.qml</file>
+        <file>page/visuals/ImageVisual.qml</file>
+        <file>page/visuals/InputVisual.qml</file>
+        <file>page/visuals/LabelVisual.qml</file>
+        <file>page/visuals/LampVisual.qml</file>
+        <file>page/visuals/LevelVisual.qml</file>
+        <file>page/visuals/RotorVisual.qml</file>
+        <file>page/visuals/ShapeVisual.qml</file>
+        <file>page/visuals/SwitchVisual.qml</file>
+        <file>page/visuals/TrendVisual.qml</file>
+        <file>page/visuals/ValveVisual.qml</file>
+    </qresource>
+</RCC>

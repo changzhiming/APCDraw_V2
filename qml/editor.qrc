@@ -1,0 +1,13 @@
+<RCC>
+    <qresource prefix="/">
+        <file>editor/DeviceDialog.qml</file>
+        <file>editor/EditFrame.qml</file>
+        <file>editor/Editor.qml</file>
+        <file>editor/EditorCanvas.qml</file>
+        <file>editor/Main.qml</file>
+        <file>editor/PropertyPanel.qml</file>
+        <file>editor/Sidebar.qml</file>
+        <file>editor/SnapshotDialog.qml</file>
+        <file>editor/TableEditor.qml</file>
+    </qresource>
+</RCC>
