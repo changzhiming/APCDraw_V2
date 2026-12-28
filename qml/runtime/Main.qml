@@ -11,12 +11,14 @@ import "../components"
 AppWindow {
     id: window
 
-    property var pages: ({})
+    property var pageData: ({})         //窗口配置
+    property var pages: ({})            //已创建的窗口, 第一次打开时才创建
     property var names: []
     property var currentPage: null
     property var popupPage: null
     property var sidePage: null
     property string startPage: ''
+    readonly property alias confirmDialog: confirmDialog
     readonly property var roleNames: ['访客', '操作员', '工程师', '管理员']
     readonly property string projectName: startProject.replace(/^.*\//, '').replace(/\.apc$/i, '')
 
@@ -29,6 +31,13 @@ AppWindow {
         PageView { runMode: true; visible: false }
     }
 
+    function pageFor(name) {
+        if(!pages[name] && pageData[name]) {
+            pages[name] = pageComponent.createObject(mainHolder)
+            pages[name].load(pageData[name])
+        }
+        return pages[name]
+    }
     function hide(page) {
         if(page) { page.active = false; page.visible = false }
     }
@@ -38,12 +47,12 @@ AppWindow {
         page.active = true
     }
     function openPage(name, quiet) {
-        var page = pages[name]
+        var page = pageFor(name)
         if(!page) {
             console.warn('窗口不存在: ' + name)
             return
         }
-        if(page.permission > Rt.users.level) {
+        if(page.permission > Rt.level) {
             if(!quiet) showMessage('权限不足')
             return
         }
@@ -69,6 +78,11 @@ AppWindow {
         if(popupPage && popupPage === pages[name]) popup.close()
         if(sidePage && sidePage === pages[name]) drawer.close()
     }
+    function confirm(text, action) {
+        confirmDialog.question = text
+        confirmDialog.action = action
+        confirmDialog.open()
+    }
     //报警脚本
     function runScript(script) {
         try {
@@ -85,21 +99,20 @@ AppWindow {
 
         var list = []
         var first = ''
-        Project.readAll('page').forEach(function(data) {
-            var page = pageComponent.createObject(mainHolder)
-            page.load(data)
-            var name = page.pageName
+        Project.readStored('page').forEach(function(data) {
+            var name = data.pageInfo.pageName
             list.push(name)
-            pages[name] = page
-            if(first === '' && page.windowType === '嵌入式窗口') first = name
+            pageData[name] = data
+            if(first === '' && data.pageInfo.windowType === '嵌入式窗口') first = name
         })
         names = list
         if(!list.length) return
 
         startPage = first || list[0]
         var chrome = header.implicitHeight + nav.implicitHeight + 34
-        width = Math.max(800, Math.min(pages[startPage].width, Screen.desktopAvailableWidth))
-        height = Math.min(pages[startPage].height + chrome, Screen.desktopAvailableHeight)
+        var page = pageFor(startPage)
+        width = Math.max(800, Math.min(page.width, Screen.desktopAvailableWidth))
+        height = Math.min(page.height + chrome, Screen.desktopAvailableHeight)
         openPage(startPage, true)
     }
     onClosing: [currentPage, popupPage, sidePage].forEach(function(page) { if(page) page.active = false })
@@ -107,17 +120,11 @@ AppWindow {
     Connections {
         target: Rt
         onFailed: window.showMessage(message)
-    }
-    Connections {
-        target: Rt.alarms
-        onRaised: if(script) GB.runAutomatic(function() { window.runScript(script) })
-    }
-    Connections {
-        target: Rt.users
-        onChanged: {
+        onAlarmRaised: if(script) GB.runAutomatic(function() { window.runScript(script) })
+        onUserChanged: {
             popup.close()
             drawer.close()
-            if(currentPage && currentPage.permission > Rt.users.level) { hide(currentPage); currentPage = null }
+            if(currentPage && currentPage.permission > Rt.level) { hide(currentPage); currentPage = null }
             if(!currentPage) openPage(startPage, true)
         }
     }
@@ -148,26 +155,26 @@ AppWindow {
             }
             ToolBtn {
                 iconName: 'bell'
-                text: Rt.alarms.unacked > 0 ? String(Rt.alarms.unacked) : ''
+                text: Rt.unacked > 0 ? String(Rt.unacked) : ''
                 tip: '报警'
-                tint: Rt.alarms.unacked > 0 ? Theme.fault : Theme.icon
+                tint: Rt.unacked > 0 ? Theme.fault : Theme.icon
                 onClicked: alarmDialog.open()
                 SequentialAnimation on opacity {
-                    running: Rt.alarms.unacked > 0
+                    running: Rt.unacked > 0
                     loops: Animation.Infinite
                     alwaysRunToEnd: true
                     NumberAnimation { to: 0.3; duration: 500 }
                     NumberAnimation { to: 1; duration: 500 }
                 }
             }
-            ToolBtn { iconName: 'log'; tip: '日志'; visible: Rt.users.level >= 2; onClicked: logDialog.open() }
+            ToolBtn { iconName: 'log'; tip: '日志'; visible: Rt.level >= 2; onClicked: logDialog.open() }
             ToolBtn { iconName: 'monitor'; tip: '标签监视'; visible: debugMode; onClicked: monitor.open() }
             ToolBtn {
-                visible: Rt.users.enabled
-                iconName: Rt.users.name === '' ? 'login' : 'logout'
-                text: Rt.users.name === '' ? '登录' : Rt.users.name + ' · ' + window.roleNames[Rt.users.level]
-                tip: Rt.users.name === '' ? '' : '退出登录'
-                onClicked: Rt.users.name === '' ? loginDialog.open() : Rt.users.logout()
+                visible: Rt.hasUsers
+                iconName: Rt.userName === '' ? 'login' : 'logout'
+                text: Rt.userName === '' ? '登录' : Rt.userName + ' · ' + window.roleNames[Rt.level]
+                tip: Rt.userName === '' ? '' : '退出登录'
+                onClicked: Rt.userName === '' ? loginDialog.open() : Rt.logout()
             }
             Label {
                 id: clock
@@ -185,7 +192,7 @@ AppWindow {
     footer: Column {
         //最新的未确认报警
         Rectangle {
-            readonly property var latest: Rt.alarms.list.filter(function(a) { return !a.acked && !a.shelved })[0]
+            readonly property var latest: Rt.alarms.filter(function(a) { return !a.acked && !a.shelved })[0]
             width: parent.width
             height: visible ? 28 : 0
             visible: latest !== undefined
@@ -261,8 +268,24 @@ AppWindow {
         onClosed: { hide(sidePage); sidePage = null }
     }
 
+    AppDialog {
+        id: confirmDialog
+        property string question
+        property var action
+        title: '操作确认'
+        iconName: 'warning'
+        contentItem: ColumnLayout {
+            spacing: 16
+            Label { text: confirmDialog.question; font.pixelSize: 15; Layout.minimumWidth: 260 }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                AppButton { iconName: 'close'; text: '取消'; onClicked: confirmDialog.close() }
+                AppButton { iconName: 'check'; text: '确认'; primary: true; onClicked: { confirmDialog.close(); confirmDialog.action() } }
+            }
+        }
+    }
     LoginDialog { id: loginDialog }
     AlarmDialog { id: alarmDialog; width: window.width * 0.85; height: window.height * 0.7 }
     LogDialog { id: logDialog; width: window.width * 0.85; height: window.height * 0.7 }
-    TagMonitor { id: monitor; width: window.width * 0.85; height: window.height * 0.7 }
+    TagMonitor { id: monitor; objectName: 'monitor'; width: window.width * 0.85; height: window.height * 0.7 }
 }

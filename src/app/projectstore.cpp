@@ -16,8 +16,10 @@ bool ProjectStore::open(const QString &path)
     //打开失败时保留原工程
     {
         ProjectDb probe;
-        if (!probe.open(path))
+        if (!probe.open(path)) {
+            m_error = probe.error();
             return false;
+        }
     }
     return switchTo(path);
 }
@@ -49,14 +51,20 @@ QStringList ProjectStore::read(const QString &kind) const
     return result;
 }
 
-bool ProjectStore::write(const QString &kind, const QStringList &names, const QStringList &data)
+bool ProjectStore::write(const QVariantMap &all)
 {
-    if (names.size() != data.size())
-        return false;
-    QVector<ProjectDb::Row> rows;
-    for (int i = 0; i < names.size(); ++i)
-        rows.append({names[i], data[i]});
-    return m_db.write(kind, rows);
+    QHash<QString, QVector<ProjectDb::Row>> kinds;
+    for (auto it = all.cbegin(); it != all.cend(); ++it) {
+        const QVariantMap map = it.value().toMap();
+        const QStringList names = map.value("names").toStringList(), data = map.value("data").toStringList();
+        if (names.size() != data.size())
+            return false;
+        QVector<ProjectDb::Row> rows;
+        for (int i = 0; i < names.size(); ++i)
+            rows.append({names[i], data[i]});
+        kinds.insert(it.key(), rows);
+    }
+    return m_db.write(kinds);
 }
 
 QString ProjectStore::importImage(const QUrl &source)

@@ -2,26 +2,47 @@ pragma Singleton
 import QtQuick 2.14
 import App.Native 1.0
 
-//工程数据模型. 类别: page, device, tag, alarm, user; 每类是一个对象数组
+//工程数据模型. 窗口由 Editor 管理; 设备, 标签, 报警, 用户在这里, 修改只在内存中, 和窗口一起保存
 QtObject {
     readonly property string path: Store.path
     readonly property bool isOpen: path !== ''
+    readonly property var kinds: ['device', 'tag', 'alarm', 'user']
+
+    //{类别: 对象数组}. 修改时整体换成新对象, 不改动旧对象, 撤销时可以直接换回去
+    property var config: ({device: [], tag: [], alarm: [], user: []})
+    signal edited()
 
     function nameOf(kind, row) {
         return kind === 'page' ? row.pageInfo.pageName : kind === 'device' ? row.deviceName : row.name
     }
-    function readAll(kind) {
+    function readStored(kind) {
         return Store.read(kind).map(function(text) { return JSON.parse(text) })
     }
-    //整类替换; 编辑器附加的 _orig 不写入
+    function load() {
+        var next = {}
+        kinds.forEach(function(kind) { next[kind] = readStored(kind) })
+        config = next
+    }
+    function save(pages) {
+        var all = {}
+        kinds.concat('page').forEach(function(kind) {
+            var rows = kind === 'page' ? pages : config[kind]
+            all[kind] = {names: rows.map(function(row) { return nameOf(kind, row) }),
+                         data: rows.map(function(row) { return JSON.stringify(row) })}
+        })
+        return Store.write(all)
+    }
+
+    //返回副本, 可以随意修改
+    function readAll(kind) { return JSON.parse(JSON.stringify(config[kind])) }
+    //整类替换; 编辑器附加的 _orig 不保存
     function writeAll(kind, rows) {
-        return Store.write(kind,
-            rows.map(function(row) { return nameOf(kind, row) }),
-            rows.map(function(row) {
-                var copy = Object.assign({}, row)
-                delete copy._orig
-                return JSON.stringify(copy)
-            }))
+        var text = JSON.stringify(rows, function(key, value) { return key === '_orig' ? undefined : value })
+        if(text === JSON.stringify(config[kind])) return
+        var next = Object.assign({}, config)
+        next[kind] = JSON.parse(text)
+        config = next
+        edited()
     }
 
     //检查窗口/设备名称. 返回错误信息, 空串表示可用
@@ -36,7 +57,7 @@ QtObject {
     }
 
     function deviceNames() {
-        return readAll('device').map(function(d) { return d.deviceName })
+        return config.device.map(function(d) { return d.deviceName })
     }
     function readDevice(name) {
         return readAll('device').filter(function(d) { return d.deviceName === name })[0] || {}

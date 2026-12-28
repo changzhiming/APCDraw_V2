@@ -51,6 +51,10 @@ Panel {
     }
 
     Connections {
+        target: Project
+        onConfigChanged: Qt.callLater(root.rebuild)
+    }
+    Connections {
         target: editor
         onRevisionChanged: Qt.callLater(root.refresh)
     }

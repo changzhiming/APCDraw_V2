@@ -20,10 +20,24 @@ Rectangle {
     border.color: Theme.border
     radius: Theme.radius
 
+    //查询是异步的, 上一次没返回时只记下还要再查一次
+    property bool querying: false
+    property bool queryAgain: false
+
     function refresh() {
-        if(control.runMode && GB.engine) {
+        if(control.live && GB.engine) {
             shownEnd = endTime > 0 ? endTime : Date.now()
-            series = tags.map(function(name) { return GB.engine.history(name, shownEnd - span * 1000, shownEnd, 600) })
+            if(querying) {
+                queryAgain = true
+            } else {
+                querying = true
+                GB.engine.history(tags, shownEnd - span * 1000, shownEnd, 600, function(result) {
+                    series = result
+                    querying = false
+                    canvas.requestPaint()
+                    if(queryAgain) { queryAgain = false; refresh() }
+                })
+            }
         }
         canvas.requestPaint()
     }
@@ -33,7 +47,7 @@ Rectangle {
     onSpanChanged: refresh()
     onEndTimeChanged: refresh()
 
-    Timer { interval: 1000; repeat: true; running: root.control.runMode && root.control.visible && root.endTime === 0; triggeredOnStart: true; onTriggered: root.refresh() }
+    Timer { interval: 1000; repeat: true; running: root.control.live && root.control.visible && root.endTime === 0; triggeredOnStart: true; onTriggered: root.refresh() }
 
     Canvas {
         id: canvas
@@ -160,8 +174,9 @@ Rectangle {
         defaultSuffix: 'csv'
         nameFilters: ['CSV (*.csv)']
         onAccepted: {
-            var ok = GB.engine.exportHistory(root.tags, root.shownEnd - root.span * 1000, root.shownEnd, file)
-            GB.message(ok ? '导出完成' : '导出失败')
+            GB.engine.exportHistory(root.tags, root.shownEnd - root.span * 1000, root.shownEnd, file, function(ok) {
+                GB.message(ok ? '导出完成' : '导出失败')
+            })
         }
     }
 }

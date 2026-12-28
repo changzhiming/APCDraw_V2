@@ -55,7 +55,7 @@ var events = [
     {key: 'doubleJS', label: '双击时', type: 'script'},
     {key: 'longPressJS', label: '长按时', type: 'script'}
 ]
-var bindingKeys = ['tag', 'decimals', 'permission', 'writeMode', 'writeValue']
+var bindingKeys = ['tag', 'decimals', 'permission', 'writeMode', 'writeValue', 'confirm']
         .concat(expressions.map(function(f) { return f.key }), events.map(function(f) { return f.key }))
 
 function section(title, options) { return Object.assign({type: 'section', label: title}, options || {}) }
@@ -71,7 +71,9 @@ function controlFields(controls, props, tags) {
     ]
     if(all('按钮')) binding.push(
         {key: 'writeMode', label: '点击写入', type: 'combo', options: ['取反', '置1', '置0', '点动', '写值']},
-        {key: 'writeValue', label: '写入的值', when: {writeMode: ['写值']}})
+        {key: 'writeValue', label: '写入的值', when: {writeMode: ['写值']}},
+        {key: 'confirm', label: '操作确认', type: 'bool', when: {writeMode: ['取反', '置1', '置0', '写值']}})
+    else if(all('开关') || all('输入')) binding.push({key: 'confirm', label: '操作确认', type: 'bool'})
 
     var geo = controls.length > 1 ? geometry.filter(function(f) { return f.key !== 'x' && f.key !== 'y' }) : geometry
     return [section('数据绑定')].concat(binding,

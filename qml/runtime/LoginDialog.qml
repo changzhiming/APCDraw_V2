@@ -11,7 +11,7 @@ AppDialog {
     onOpened: { userName.clear(); password.clear(); error.text = ''; userName.forceActiveFocus() }
 
     function submit() {
-        if(Rt.users.login(userName.text, password.text)) close()
+        if(Rt.login(userName.text, password.text)) close()
         else error.text = '用户名或密码错误'
     }
     contentItem: ColumnLayout {

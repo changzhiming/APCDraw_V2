@@ -2,13 +2,11 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
-#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPluginLoader>
-#include <QTextStream>
-#include <QUrl>
 #include <cmath>
+#include "projectdb.h"
 
 static QVariantMap parse(const QString &json)
 {
@@ -31,16 +29,10 @@ static QString text(const QVariantMap &map, const QString &key, const QString &f
 
 Engine::Engine(QObject *parent) : QObject(parent)
 {
-    qRegisterMetaType<TagItem *>();     //tag() 的返回值给 QML 用
-    m_flush.setInterval(1000);
-    connect(&m_flush, &QTimer::timeout, this, [this]() {
-        m_history.flush();
-        m_history.cleanup(m_keepDays);
-    });
-    connect(&m_alarms, &Alarms::logged, this, [this](const QString &text) { log("报警", text); });
-    connect(&m_users, &Users::logged, this, [this](const QString &user, const QString &text) {
-        m_history.log("登录", user, text);
-    });
+    connect(&m_alarms, &Alarms::logged, this, [this](const QString &user, const QString &text) { log("报警", text, user); });
+    connect(&m_alarms, &Alarms::changed, this, [this]() { emit alarmsChanged(m_alarms.list(), m_alarms.unacked()); });
+    connect(&m_alarms, &Alarms::raised, this, &Engine::alarmRaised);
+    m_clock.start();
 }
 
 Engine::~Engine()
@@ -48,30 +40,32 @@ Engine::~Engine()
     stop();
 }
 
-void Engine::log(const QString &category, const QString &text)
+void Engine::log(const QString &category, const QString &text, const QString &user)
 {
-    m_history.log(category, m_users.name(), text);
+    m_storage->log(category, user, text);
 }
 
-bool Engine::load(const QString &project, const QString &pluginDir)
+bool Engine::load(const QString &path, const QString &pluginDir)
 {
-    if (!m_project.open(project))
+    //加载完就关闭工程文件, 运行期间不占用
+    ProjectDb project;
+    if (!project.open(path)) {
+        m_error = project.error();
         return false;
-    loadTags();
-    loadAlarms();
-    for (const ProjectDb::Row &row : m_project.read("user"))
-        m_users.add(parse(row.data));
-    loadDevices(pluginDir);
+    }
+    loadTags(project);
+    loadAlarms(project);
+    loadDevices(project, pluginDir);
 
-    const int days = m_project.meta("historyDays").toInt();
-    if (days > 0)
-        m_keepDays = days;
+    const int days = project.meta("historyDays").toInt();
+    m_storage.reset(new Storage(ProjectDb::historyPath(path), days > 0 ? days : 90));
+    connect(m_storage.get(), &Storage::failed, this, &Engine::failed);
     return true;
 }
 
-void Engine::loadTags()
+void Engine::loadTags(const ProjectDb &project)
 {
-    for (const ProjectDb::Row &row : m_project.read("tag")) {
+    for (const ProjectDb::Row &row : project.read("tag")) {
         const QVariantMap map = parse(row.data);
         Tag tag;
         TagDef &def = tag.def;
@@ -92,16 +86,16 @@ void Engine::loadTags()
         def.deadband = number(map, "deadband", 0);
         def.history = text(map, "history", def.history);
         def.historyPeriod = qMax(100, int(number(map, "historyPeriod", 1000)));
-        tag.unit = text(map, "unit");
+        def.unit = text(map, "unit");
 
         m_order.append(def.name);
         m_tags.insert(def.name, tag);
     }
 }
 
-void Engine::loadAlarms()
+void Engine::loadAlarms(const ProjectDb &project)
 {
-    for (const ProjectDb::Row &row : m_project.read("alarm")) {
+    for (const ProjectDb::Row &row : project.read("alarm")) {
         const QVariantMap map = parse(row.data);
         const QString tag = text(map, "tag");
         const QString type = text(map, "type", "高限");
@@ -120,7 +114,7 @@ void Engine::loadAlarms()
     }
 }
 
-void Engine::loadDevices(const QString &pluginDir)
+void Engine::loadDevices(const ProjectDb &project, const QString &pluginDir)
 {
     QHash<QString, DriverPlugin *> plugins;
     const QDir dir(pluginDir);
@@ -137,7 +131,7 @@ void Engine::loadDevices(const QString &pluginDir)
             tags[def.device].append(def);
     }
 
-    for (const ProjectDb::Row &row : m_project.read("device")) {
+    for (const ProjectDb::Row &row : project.read("device")) {
         Device device;
         device.name = row.name;
         const QVariantMap config = parse(row.data);
@@ -146,17 +140,21 @@ void Engine::loadDevices(const QString &pluginDir)
             device.driver = plugin->create(config, tags.take(device.name), this);
             connect(device.driver, SIGNAL(stateChanged(int)), this, SLOT(onDriverState(int)));
             connect(device.driver, SIGNAL(valueRead(QString,double)), this, SLOT(onValueRead(QString,double)));
-            connect(device.driver, SIGNAL(tagBad(QString)), this, SLOT(onTagBad(QString)));
-            connect(device.driver, SIGNAL(writeFailed(QString,QString)), this, SLOT(onWriteFailed(QString,QString)));
+            connect(device.driver, SIGNAL(tagBad(QString,int)), this, SLOT(onTagBad(QString,int)));
+            connect(device.driver, SIGNAL(writeFinished(int,QString)), this, SLOT(onWriteFinished(int,QString)));
         } else {
             qWarning() << "设备" << device.name << "没有可用的驱动:" << protocol;
             device.state = "异常";
-            tags.remove(device.name);
+            for (const TagDef &def : tags.take(device.name))
+                m_tags[def.name].quality = QualityConfig;
         }
         m_devices.append(device);
     }
-    for (auto it = tags.cbegin(); it != tags.cend(); ++it)
+    for (auto it = tags.cbegin(); it != tags.cend(); ++it) {
         qWarning() << it->size() << "个标签引用了不存在的设备" << it.key();
+        for (const TagDef &def : *it)
+            m_tags[def.name].quality = QualityConfig;
+    }
 }
 
 void Engine::start()
@@ -178,30 +176,35 @@ void Engine::start()
             const qint64 now = QDateTime::currentMSecsSinceEpoch();
             for (const QString &name : names) {
                 const Tag &tag = m_tags[name];
-                if (tag.good)
-                    m_history.add(name, now, tag.value);
+                if (tag.good())
+                    m_storage->add(name, now, tag.value);
             }
         });
         timer->start(it.key());
         m_periodic.append(timer);
     }
+    QTimer *stale = new QTimer(this);
+    connect(stale, &QTimer::timeout, this, &Engine::checkStale);
+    stale->start(1000);
+    m_periodic.append(stale);
+
     for (const Device &device : m_devices) {
         if (device.driver)
             device.driver->start();
     }
-    m_flush.start();
+    m_running = true;
     log("系统", "运行引擎启动");
 }
 
 void Engine::stop()
 {
-    if (!m_flush.isActive())
+    if (!m_running)
         return;
-    m_flush.stop();
+    m_running = false;
     qDeleteAll(m_periodic);
     m_periodic.clear();
     for (Tag &tag : m_tags) {
-        if (tag.good)
+        if (tag.good())
             markGap(tag);
     }
     for (Device &device : m_devices) {
@@ -210,8 +213,9 @@ void Engine::stop()
             device.driver->stop();
         }
     }
+    for (int id : m_writes.keys())
+        onWriteFinished(id, "程序退出, 无法确认是否写入");
     log("系统", "运行引擎停止");
-    m_history.flush();
 }
 
 void Engine::onDriverState(int state)
@@ -228,7 +232,7 @@ void Engine::onDriverState(int state)
         rule.message = device.name + " 通讯中断";
         m_alarms.set(rule, state == Driver::Offline || state == Driver::Reconnecting);
     }
-    emit devicesChanged();
+    emit devicesChanged(devices());
 }
 
 void Engine::onValueRead(const QString &name, double raw)
@@ -241,46 +245,66 @@ void Engine::onValueRead(const QString &name, double raw)
 void Engine::apply(Tag &tag, double value)
 {
     const QString name = tag.def.name;
-    const bool changed = !tag.good || std::abs(value - tag.value) > tag.def.deadband;
-    tag.good = true;
-    if (changed)
-        tag.value = value;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    {
+        QWriteLocker lock(&m_lock);
+        if (!tag.good() || std::abs(value - tag.value) > tag.def.deadband)
+            tag.value = value;
+        tag.quality = QualityGood;
+        tag.time = now;
+        tag.updated = m_clock.elapsed();
+    }
     if (tag.def.history == "变化" && (!tag.hasStored || std::abs(value - tag.stored) > tag.def.deadband)) {
         tag.hasStored = true;
         tag.stored = value;
-        m_history.add(name, QDateTime::currentMSecsSinceEpoch(), value);
+        m_storage->add(name, now, value);
     }
-    if (changed && tag.item)
-        tag.item->setValue(value);
     //死区只影响显示和存储, 报警按实际值判断
     m_alarms.check(name, value);
 }
 
-void Engine::onTagBad(const QString &name)
+void Engine::onTagBad(const QString &name, int quality)
 {
     auto it = m_tags.find(name);
-    if (it == m_tags.end() || !it->good)
+    if (it == m_tags.end() || it->quality == quality)
         return;
-    it->good = false;
-    markGap(*it);
-    if (it->item)
-        it->item->setValue(QVariant());
+    const bool wasGood = it->good();
+    {
+        QWriteLocker lock(&m_lock);
+        it->quality = quality;
+    }
+    if (wasGood)
+        markGap(*it);
 }
 
-QVariant Engine::value(const QString &name) const
+//驱动没有报错但很久没有新数据, 不能继续当作当前值
+void Engine::checkStale()
+{
+    const qint64 now = m_clock.elapsed();
+    for (const Tag &tag : qAsConst(m_tags)) {
+        if (tag.good() && !tag.def.device.isEmpty() && now - tag.updated > qMax(5000, 5 * tag.def.period))
+            onTagBad(tag.def.name, QualityStale);
+    }
+}
+
+TagState Engine::state(const QString &name) const
+{
+    TagState state;
+    QReadLocker lock(&m_lock);
+    const auto it = m_tags.constFind(name);
+    if (it != m_tags.constEnd()) {
+        state.quality = it->quality;
+        state.time = it->time;
+        if (it->good())
+            state.value = it->value;
+    }
+    return state;
+}
+
+const TagDef *Engine::definition(const QString &name) const
 {
     const auto it = m_tags.constFind(name);
-    return it != m_tags.constEnd() && it->good ? QVariant(it->value) : QVariant();
-}
-
-TagItem *Engine::tag(const QString &name)
-{
-    auto it = m_tags.find(name);
-    if (it == m_tags.end())
-        return nullptr;
-    if (!it->item)
-        it->item = new TagItem(value(name), it->unit, this);
-    return it->item;
+    return it != m_tags.constEnd() ? &it->def : nullptr;
 }
 
 //空值表示数据中断, 曲线在此断开
@@ -289,22 +313,26 @@ void Engine::markGap(Tag &tag)
     if (tag.def.history == "不存储")
         return;
     tag.hasStored = false;
-    m_history.add(tag.def.name, QDateTime::currentMSecsSinceEpoch(), qQNaN());
+    m_storage->add(tag.def.name, QDateTime::currentMSecsSinceEpoch(), qQNaN());
 }
 
-void Engine::onWriteFailed(const QString &tag, const QString &error)
+void Engine::onWriteFinished(int id, const QString &error)
 {
-    log("操作", QString("写入 %1 失败: %2").arg(tag, error));
-    emit failed(QString("写入 %1 失败: %2").arg(tag, error));
+    if (!m_writes.contains(id))
+        return;
+    const Write write = m_writes.take(id);
+    if (!error.isEmpty())
+        log("操作", write.text + " 失败: " + error, write.user);
+    else if (write.logged)
+        log("操作", write.text, write.user);
+    emit writeFinished(id, write.tag, error);
 }
 
-QString Engine::write(const QString &name, const QVariant &input, bool automatic)
+QString Engine::write(const QString &name, const QVariant &input, const QString &user, bool automatic, int id)
 {
     auto it = m_tags.find(name);
     if (it == m_tags.end())
         return "标签不存在: " + name;
-    if (!automatic && !m_users.canOperate())
-        return "权限不足, 请先登录";
     if (!it->def.writable)
         return name + " 是只读标签";
 
@@ -316,51 +344,25 @@ QString Engine::write(const QString &name, const QVariant &input, bool automatic
         value = value != 0;
 
     //周期脚本反复写同一个值时不重复记录
-    if (!automatic || !it->good || it->value != value)
-        log("操作", QString(automatic ? "脚本写入 %1 = %2" : "写入 %1 = %2").arg(name).arg(value));
+    m_writes.insert(id, {name, user, QString(automatic ? "脚本写入 %1 = %2" : "写入 %1 = %2").arg(name).arg(value),
+                         !automatic || !it->good() || it->value != value});
     if (it->def.device.isEmpty()) {
         apply(*it, value);
+        onWriteFinished(id, QString());
         return QString();
     }
+    QString error = "设备不存在: " + it->def.device;
     for (const Device &device : m_devices) {
         if (device.name == it->def.device && device.driver) {
             const double raw = it->def.type == "Bool" ? value : (value - it->def.offset) / it->def.scale;
-            return device.driver->write(name, raw);
+            error = device.driver->write(name, raw, id);
         }
     }
-    return "设备不存在: " + it->def.device;
-}
-
-QVariantList Engine::history(const QString &tag, double from, double to, int maxPoints)
-{
-    return m_history.query(tag, qint64(from), qint64(to), maxPoints, true);
-}
-
-bool Engine::exportHistory(const QStringList &tags, double from, double to, const QUrl &url)
-{
-    QFile file(url.toLocalFile());
-    if (!file.open(QIODevice::WriteOnly))
-        return false;
-    QTextStream out(&file);
-    out.setCodec("UTF-8");
-    out.setGenerateByteOrderMark(true);
-    out << "时间,标签,值\n";
-    for (const QString &tag : tags) {
-        //导出原始数据, 不做抽稀
-        for (const QVariant &point : m_history.query(tag, qint64(from), qint64(to), 2000000000)) {
-            const QVariantList pair = point.toList();
-            if (!pair[1].isValid())
-                continue;
-            out << QDateTime::fromMSecsSinceEpoch(pair[0].toLongLong()).toString("yyyy-MM-dd hh:mm:ss.zzz")
-                << ",\"" << QString(tag).replace('"', "\"\"") << "\"," << pair[1].toDouble() << "\n";
-        }
+    if (!error.isEmpty()) {
+        const Write write = m_writes.take(id);
+        log("操作", write.text + " 失败: " + error, user);
     }
-    return true;
-}
-
-QVariantList Engine::logs(const QString &category, int limit)
-{
-    return m_history.logs(category, limit);
+    return error;
 }
 
 QVariantList Engine::devices() const

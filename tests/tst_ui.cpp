@@ -8,8 +8,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include "appsetup.h"
-#include "core/engine.h"
 #include "core/projectdb.h"
+#include "core/runtime.h"
 #include "system.h"
 
 //编辑器和运行界面的端到端测试. 设置环境变量 APC_SHOTS=目录 可保存截图
@@ -219,16 +219,7 @@ private slots:
             shot(window, "device");
             call(device, "submit");
         }
-        //改端口指向模拟从站
-        QObject *store = engine.singletonInstance<QObject *>(qmlTypeId("App.Native", 1, 0, "Store"));
-        QVERIFY(store);
-        QStringList devices = stored(m_project, "device");
-        QCOMPARE(devices.size(), 1);
-        bool written;
-        QMetaObject::invokeMethod(store, "write", Q_RETURN_ARG(bool, written), Q_ARG(QString, "device"),
-                                  Q_ARG(QStringList, QStringList{"设备1"}),
-                                  Q_ARG(QStringList, QStringList{devices[0].replace("\"502\"", "\"15022\"")}));
-        QVERIFY(written);
+        QCOMPARE(stored(m_project, "device").size(), 0);     //保存工程前不写文件
 
         call(window, "editTags");
         call(tables, "add", QVariantMap{{"name", "液位"}, {"device", "设备1"}, {"period", "100"}, {"unit", "%"}, {"group", "一车间/水箱"}, {"description", "清水池液位"}});
@@ -242,9 +233,21 @@ private slots:
         call(tables, "select", QVariantList{0});
         shot(window, "tags");
         call(tables, "submit");
-        QVERIFY(stored(m_project, "tag").value(0).contains("液位1"));
-        QCOMPARE(stored(m_project, "tag").size(), 5);
-        QVERIFY(stored(m_project, "tag").value(4).contains("\"period\":\"500\""));
+        QCOMPARE(stored(m_project, "tag").size(), 0);
+        //标签也能撤销和重做
+        QObject *sidebar = window->findChild<QObject *>("sidebar");
+        QVERIFY(sidebar);
+        call(editor, "undo");
+        call(editor, "undo");
+        QCOMPARE(list(sidebar, "devices").size(), 0);
+        call(editor, "redo");
+        QCOMPARE(list(sidebar, "devices").size(), 1);
+        call(editor, "redo");
+        page = item(editor->property("current"));
+        for (const QVariant &value : list(page, "controls")) {
+            if (item(value)->property("type").toString() == "按钮")
+                button = item(value);
+        }
         call(window, "editAlarms");
         call(tables, "add", QVariantMap{{"name", "高液位"}, {"tag", "液位1"}, {"limit", "70"}, {"level", "紧急"}, {"message", "液位过高"}});
         call(tables, "submit");
@@ -282,6 +285,11 @@ private slots:
         QVERIFY(editor->property("modified").toBool());
         QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier);
         QVERIFY(!editor->property("modified").toBool());
+        QCOMPARE(stored(m_project, "device").size(), 1);
+        QCOMPARE(stored(m_project, "tag").size(), 5);
+        QVERIFY(stored(m_project, "tag").value(0).contains("液位1"));
+        QVERIFY(stored(m_project, "tag").value(4).contains("\"period\":\"500\""));
+        QCOMPARE(stored(m_project, "alarm").size(), 1);
         QCOMPARE(stored(m_project, "page").size(), 1);
         QCOMPARE(storedPage(m_project)["childItems"].toArray().size(), 2 + types.size());
         QCOMPARE(storedPage(m_project)["pageInfo"].toObject()["pageName"].toString(), QString("主页"));
@@ -295,7 +303,21 @@ private slots:
 
     void runtime()
     {
-        Engine rt;
+        //加一个不显示的窗口
+        {
+            ProjectDb db;
+            QVERIFY(db.open(m_project));
+            QVector<ProjectDb::Row> pages = db.read("page");
+            pages.append(ProjectDb::Row{"第二页", R"({"pageInfo":{"pageName":"第二页","windowType":"嵌入式窗口"},"childItems":[
+                {"type":"文本","x":10,"y":10,"width":200,"height":40,"binding":{"tag":"进水温度1"}}]})"});
+            pages[0].data.replace("\"writeMode\":\"写值\"", "\"confirm\":\"true\",\"writeMode\":\"写值\"");
+            QVERIFY(db.write("page", pages));
+            //设备端口指向模拟从站
+            QVector<ProjectDb::Row> devices = db.read("device");
+            devices[0].data.replace("\"502\"", "\"15022\"");
+            QVERIFY(db.write("device", devices));
+        }
+        Runtime rt;
         QVERIFY(rt.load(m_project, QCoreApplication::applicationDirPath() + "/drivers"));
         QQmlApplicationEngine engine;
         engine.rootContext()->setContextProperty("startProject", m_project);
@@ -317,13 +339,50 @@ private slots:
         }
         QVERIFY(button && lamp && trend);
         QTRY_COMPARE(lamp->property("display").toString(), QString("72 %"));
-        QTRY_COMPARE(rt.alarms()->unacked(), 1);
+        QTRY_COMPARE(rt.unacked(), 1);
+        //需要确认的按钮: 取消不写, 确认后写入并显示结果
+        QObject *confirm = object(window, "confirmDialog");
         click(window, at(button, 20, 20));
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        shot(window, "confirm");
+        QMetaObject::invokeMethod(confirm, "close");
+        QTRY_VERIFY(!confirm->property("visible").toBool());
+        QTest::qWait(200);
+        QCOMPARE(reg(0), quint16(72));
+        click(window, at(button, 20, 20));
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QMetaObject::invokeMethod(confirm, "close");
+        confirm->property("action").value<QJSValue>().call();
+        QCOMPARE(button->property("writeState").toString(), QString("写入中"));
+        QTRY_COMPARE(button->property("writeState").toString(), QString("成功"));
         QTRY_COMPARE(reg(0), quint16(40));
         QTRY_COMPARE(lamp->property("display").toString(), QString("40 %"));
         QTest::qWait(1200);
         shot(window, "runtime");
-        QMetaObject::invokeMethod(window->findChild<QObject *>("alarmDialog"), "open");
+        //值超出范围: 明确显示失败
+        button->setProperty("binding", QVariantMap{{"tag", "液位1"}, {"writeMode", "写值"}, {"writeValue", "99999"}});
+        click(window, at(button, 20, 20));
+        QTRY_COMPARE(button->property("writeState").toString(), QString("失败"));
+        shot(window, "failed");
+        QMetaObject::invokeMethod(window->findChild<QObject *>("monitor"), "open");
+        shot(window, "monitor");
+        QMetaObject::invokeMethod(window->findChild<QObject *>("monitor"), "close");
+        QTest::qWait(300);
+
+        //只有显示的窗口刷新, 其他窗口打开时才创建
+        TagItem *level = rt.tag("液位1"), *other = rt.tag("进水温度1");
+        QVERIFY(level->watched());
+        QVERIFY(!other->watched());
+        call(window, "openPage", "第二页", false);
+        QVERIFY(other->watched());
+        QVERIFY(!level->watched());
+        QCOMPARE(lamp->property("display").toString(), QString("---"));
+        m_server.setData(QModbusDataUnit::HoldingRegisters, 0, 55);
+        QTRY_COMPARE(level->value().toDouble(), 55.0);
+        call(window, "openPage", "主页", false);
+        QCOMPARE(lamp->property("display").toString(), QString("55 %"));
+        QVERIFY(!other->watched());
+        QTRY_VERIFY(!list(trend->childItems().first()->childItems().first(), "series").isEmpty());
         window->close();
         rt.stop();
     }

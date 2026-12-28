@@ -8,16 +8,15 @@ import "../components"
 Item {
     id: root
     property var editor
-    property var devices: []
+    readonly property var devices: Project.isOpen ? Project.deviceNames() : []
     signal editDevice(string name)
     signal deleteDevice(string name)
 
-    function refreshDevices() { devices = Project.isOpen ? Project.deviceNames() : [] }
     function copyDevice(name) {
+        editor.step()
         var copy = Project.readDevice(name)
         copy.deviceName = Project.uniqueName(name, devices)
         Project.writeDevice('', copy)
-        refreshDevices()
     }
 
     Panel {

@@ -1,8 +1,9 @@
 import QtQuick 2.14
 import QtQml 2.14
+import QtQuick.Controls 2.14
 import "../shared/Script.js" as GB
 
-//标签绑定, 动画表达式和事件, 只在运行时生效
+//标签绑定, 动画表达式和事件. 只在窗口显示时生效: 隐藏后不再引用标签, 也就不刷新
 Item {
     id: root
     anchors.fill: parent
@@ -11,7 +12,7 @@ Item {
     property string colorProperty: ''
 
     readonly property var binding: control.binding || ({})
-    readonly property bool live: control.runMode
+    readonly property bool live: control.live
     readonly property var value: live && binding.tag ? GB.tag(binding.tag) : undefined
     readonly property string display: format(value)
 
@@ -50,9 +51,19 @@ Item {
     Binding { target: control; property: 'opacity'; value: Number(opacityResult); when: opacityResult !== undefined; restoreMode: Binding.RestoreBindingOrValue }
     Binding { target: control; property: 'enabled'; value: GB.level() >= binding.permission; when: live && binding.permission > 0; restoreMode: Binding.RestoreBindingOrValue }
 
+    property var lastValue      //重新打开窗口时, 值没变就不算变化
     onValueChanged: {
-        if(live && binding.changeJS) GB.runAutomatic(function() { control.runScript(binding.changeJS) })
+        if(!live || value === lastValue) return
+        lastValue = value
+        if(binding.changeJS) GB.runAutomatic(function() { control.runScript(binding.changeJS) })
     }
+
+    //悬停显示标签的质量和采集时间
+    HoverHandler { id: hover; enabled: root.live && root.control.hasTag && root.control.type !== '趋势图' }
+    ToolTip.visible: hover.enabled && hover.hovered
+    ToolTip.delay: 600
+    ToolTip.text: hover.hovered && hover.enabled ? binding.tag + '\n质量: ' + GB.quality(binding.tag) + '\n时间: ' + timeText(GB.time(binding.tag)) : ''
+    function timeText(time) { return time ? Qt.formatDateTime(time, 'yyyy-MM-dd hh:mm:ss') : '从未采集成功' }
 
     TapHandler {
         enabled: root.live && (!!root.binding.doubleJS || !!root.binding.longPressJS)

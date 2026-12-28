@@ -2,12 +2,13 @@
 #include <QCommandLineParser>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QMessageBox>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QStandardPaths>
 #include <QTextStream>
 #include "appsetup.h"
-#include "core/engine.h"
+#include "core/runtime.h"
 #include "projectstore.h"
 #include "system.h"
 
@@ -36,11 +37,16 @@ int main(int argc, char *argv[])
     path = QFileInfo(path).absoluteFilePath();
 
     //runtime 必须比 QML 引擎活得久
-    Engine runtime;
-    if (!runtime.load(path, app.applicationDirPath() + "/drivers") || !runtime.hasPages()) {
-        QTextStream(stderr) << QString("无法运行工程(不是 apc 工程文件或没有任何窗口): %1\n").arg(path);
+    Runtime runtime;
+    if (!runtime.load(path, app.applicationDirPath() + "/drivers")) {
+        QTextStream(stderr) << "无法运行工程: " << runtime.error() << ": " << path << "\n";
+        if (parser.positionalArguments().isEmpty())
+            QMessageBox::critical(nullptr, "无法运行工程", runtime.error());
         return 1;
     }
+
+    //先启动采集, 不受界面加载和首页脚本影响
+    runtime.start();
 
     registerQmlTypes();
     QQmlApplicationEngine engine;
@@ -51,7 +57,6 @@ int main(int argc, char *argv[])
     if (engine.rootObjects().isEmpty())
         return -1;
 
-    runtime.start();
     const int result = app.exec();
     runtime.stop();
     return result;

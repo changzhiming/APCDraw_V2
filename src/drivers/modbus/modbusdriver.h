@@ -18,7 +18,7 @@ public:
 
     void start() override;
     void stop() override;
-    QString write(const QString &tag, double raw) override;
+    QString write(const QString &tag, double raw, int id) override;
     int requestCount() const override { return m_requests; }
     int errorCount() const override { return m_errors; }
 
@@ -35,6 +35,7 @@ private:
     struct Write {
         TagDef tag;
         double raw;
+        int id;
     };
 
     void buildBlocks(const QVector<TagDef> &tags);
@@ -45,7 +46,8 @@ private:
     void splitBlock(int index);
     void refresh(const QString &tag);
     void sendWrite(const Write &write);
-    void sendUnit(const QString &tag, const QModbusDataUnit &unit);
+    void sendUnit(const Write &write, const QModbusDataUnit &unit);
+    void finishWrite(int id, const QString &error);
     void finished(QModbusReply *reply);
     void setState(State state);
 
@@ -57,6 +59,7 @@ private:
     QVector<Block> m_blocks;
     QHash<QString, TagDef> m_tags;
     QQueue<Write> m_writes;
+    int m_writing = 0;          //已发给设备, 等待应答的写入编号; 0 为无
     int m_unit;
     bool m_wordSwap;
     bool m_running = false;

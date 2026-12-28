@@ -5,7 +5,7 @@ import "../shared"
 import "../shared/Registry.js" as Registry
 import "../shared/Schema.js" as Schema
 
-//编辑器状态和操作; 修改只在内存中, save() 时写入工程
+//编辑器状态和操作; 所有修改只在内存中, save() 时一起写入工程
 Item {
     id: editor
 
@@ -29,19 +29,24 @@ Item {
         PageView {}
     }
 
-    //---- 撤销/重做: 每次修改停顿后记录一份所有窗口的内容 ----
+    //---- 撤销/重做: 每次修改停顿后记录一份所有窗口和配置的内容 ----
     property var undoStack: []
     property var redoStack: []
-    property var state: null            //{current, pages: [JSON]}
-    property string savedState
+    property var state: null            //{current, pages: [JSON], config}
+    property var savedState: null
     readonly property bool canUndo: undoStack.length > 0 || recorder.running
     readonly property bool canRedo: redoStack.length > 0
 
+    Connections {
+        target: Project
+        onEdited: editor.touch()
+    }
     Timer { id: recorder; interval: 300; onTriggered: editor.record() }
 
     function capture() {
-        return {current: pages.indexOf(current), pages: pages.map(function(p) { return JSON.stringify(p.save()) })}
+        return {current: pages.indexOf(current), pages: pages.map(function(p) { return JSON.stringify(p.save()) }), config: Project.config}
     }
+    function same(a, b) { return a.config === b.config && a.pages.join() === b.pages.join() }
     function resetUndo() {
         recorder.stop()
         undoStack = []
@@ -56,7 +61,7 @@ Item {
     function record() {
         recorder.stop()
         var next = capture()
-        if(state && next.pages.join() === state.pages.join()) return
+        if(state && same(next, state)) return
         undoStack = undoStack.concat([state]).slice(-50)
         redoStack = []
         state = next
@@ -94,8 +99,9 @@ Item {
         current = next.indexOf(shown) >= 0 ? shown : null
         pages = next
         state = target
+        Project.config = target.config
         show(current || next[Math.max(0, target.current)] || next[0] || null)
-        modified = target.pages.join() !== savedState
+        modified = !same(target, savedState)
         revision++
     }
 
@@ -116,20 +122,21 @@ Item {
         setSelection([])
         current = null
         pages.forEach(destroyPage)
-        pages = Project.readAll('page').map(createPage)
+        Project.load()
+        pages = Project.readStored('page').map(createPage)
         show(pages[0] || null)
         modified = false
         resetUndo()
-        savedState = state.pages.join()
+        savedState = state
     }
     function save() {
         if(!Project.isOpen) return false
-        var ok = Project.writeAll('page', pages.map(function(p) { return p.save() }))
+        var ok = Project.save(pages.map(function(p) { return p.save() }))
         if(ok) {
             Store.snapshot()
             modified = false
             record()
-            savedState = state.pages.join()
+            savedState = state
         }
         message(ok ? '保存成功' : '保存失败')
         return ok
@@ -360,8 +367,7 @@ Item {
                 if(tag !== c.binding.tag) c.binding = Object.assign({}, c.binding, {tag: tag})
             })
         })
-        revision++
-        resetUndo()     //撤销会带回旧标签名
+        changed()
     }
     function boundTags() {
         var used = Object.create(null)

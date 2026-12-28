@@ -400,7 +400,7 @@ AppDialog {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
                 AppButton { text: '取消'; onClicked: root.close() }
-                AppButton { iconName: 'check'; text: '保存'; primary: true; onClicked: root.submit() }
+                AppButton { iconName: 'check'; text: '确定'; primary: true; onClicked: root.submit() }
             }
         }
     }

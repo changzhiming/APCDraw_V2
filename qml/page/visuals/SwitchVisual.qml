@@ -17,6 +17,6 @@ CanvasVisual {
     MouseArea {
         anchors.fill: parent
         enabled: root.control.hasTag
-        onClicked: root.control.write(root.control.value ? 0 : 1)
+        onClicked: root.control.toggle()
     }
 }

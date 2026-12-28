@@ -81,6 +81,10 @@ add_library(apccore STATIC
     src/core/history.h
     src/core/projectdb.cpp
     src/core/projectdb.h
+    src/core/runtime.cpp
+    src/core/runtime.h
+    src/core/storage.cpp
+    src/core/storage.h
     src/core/users.cpp
     src/core/users.h
     src/app/projectstore.cpp

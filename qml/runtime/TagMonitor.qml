@@ -9,7 +9,10 @@ AppDialog {
     id: root
     title: '标签监视 (调试模式)'
     iconName: 'monitor'
-    standardButtons: Dialog.Close
+    footer: Item {
+        implicitHeight: 46
+        AppButton { anchors.right: parent.right; anchors.rightMargin: 14; iconName: 'close'; text: '关闭'; onClicked: root.close() }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -30,6 +33,7 @@ AppDialog {
             ScrollBar.vertical: ScrollBar {}
             delegate: RowLayout {
                 readonly property var value: GB.tag(modelData)
+                readonly property var time: GB.time(modelData)
                 width: parent ? parent.width : 0
                 Label { text: modelData; Layout.preferredWidth: 220; elide: Text.ElideRight }
                 Label {
@@ -38,6 +42,13 @@ AppDialog {
                     font.family: Theme.mono
                     Layout.fillWidth: true
                 }
+                Label {
+                    readonly property string quality: GB.quality(modelData)
+                    text: quality
+                    color: quality === '正常' ? Theme.dim : Theme.warn
+                    Layout.preferredWidth: 70
+                }
+                Label { text: parent.time ? Qt.formatDateTime(parent.time, 'hh:mm:ss.zzz') : ''; color: Theme.dim; font.family: Theme.mono; Layout.preferredWidth: 110 }
                 AppField { placeholderText: '回车写入'; onAccepted: { GB.write(modelData, text); clear() } }
             }
         }

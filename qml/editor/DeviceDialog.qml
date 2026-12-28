@@ -13,7 +13,6 @@ AppDialog {
     height: 390
 
     property string originalName: ''    //空: 新增
-    signal saved()
 
     function edit(name) {
         originalName = name
@@ -32,7 +31,6 @@ AppDialog {
         Project.writeDevice(originalName, {deviceName: data.deviceName, protocol: 'Modbus TCP', url: data.url,
             port: String(data.port), unitId: Number(data.unitId), timeout: Number(data.timeout),
             reconnect: Number(data.reconnect), wordOrder: data.wordOrder})
-        saved()
         close()
     }
 
@@ -48,7 +46,7 @@ AppDialog {
         RowLayout {
             Layout.alignment: Qt.AlignRight
             AppButton { iconName: 'close'; text: '取消'; onClicked: root.close() }
-            AppButton { iconName: 'check'; text: '保存'; primary: true; onClicked: root.submit() }
+            AppButton { iconName: 'check'; text: '确定'; primary: true; onClicked: root.submit() }
         }
     }
 }

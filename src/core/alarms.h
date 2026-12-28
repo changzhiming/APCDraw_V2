@@ -7,8 +7,6 @@
 #include <QVariantList>
 #include <QVector>
 
-class Users;
-
 struct AlarmRule
 {
     enum Type { High, Low, State };
@@ -23,11 +21,9 @@ struct AlarmRule
 class Alarms : public QObject
 {
     Q_OBJECT
-    Q_PROPERTY(QVariantList list READ list NOTIFY changed)
-    Q_PROPERTY(int unacked READ unacked NOTIFY changed)
 
 public:
-    explicit Alarms(const Users &users, QObject *parent = nullptr);
+    explicit Alarms(QObject *parent = nullptr);
 
     void addRule(const QString &tag, const AlarmRule &rule) { m_rules[tag].append(rule); }
     void check(const QString &tag, double value);
@@ -36,14 +32,14 @@ public:
     QVariantList list() const;
     int unacked() const;
 
-    Q_INVOKABLE void acknowledge(const QString &name);
+    void acknowledge(const QString &name, const QString &user);
     //屏蔽期间只跟踪状态, 不提示不记录; 解除时条件仍成立则重新报警
-    Q_INVOKABLE void shelve(const QString &name, bool on);
+    void shelve(const QString &name, bool on, const QString &user);
 
 signals:
     void changed();
-    void raised(const QString &name, const QString &script);
-    void logged(const QString &text);
+    void raised(const QString &script);
+    void logged(const QString &user, const QString &text);
 
 private:
     struct Alarm {
@@ -55,7 +51,6 @@ private:
     };
     void raise(Alarm &alarm);
 
-    const Users &m_users;
     QHash<QString, QVector<AlarmRule>> m_rules;     //按标签
     QHash<QString, Alarm> m_alarms;
     QTimer m_notify;                                //大量报警同时变化时合并刷新

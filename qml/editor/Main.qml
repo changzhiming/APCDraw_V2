@@ -38,12 +38,10 @@ AppWindow {
         System.addRecentProject(Project.path)
         recent = System.recentProjects()
         editor.reload()
-        sidebar.refreshDevices()
-        properties.rebuild()
     }
     function openPath(path) {
         if(Store.open(path)) opened()
-        else showMessage('打开工程失败')
+        else showMessage('打开失败: ' + Store.error())
     }
     function createPath(path) {
         if(Store.create(path)) opened()
@@ -67,13 +65,15 @@ AppWindow {
     function removeDevice(name) {
         var count = Project.readAll('tag').filter(function(t) { return t.device === name }).length
         confirmDialog.ask('删除设备 "' + name + '"?' + (count ? '\n有 ' + count + ' 个标签正在使用它, 删除后需要重新指定设备。' : ''), function() {
+            editor.step()
             Project.removeDevice(name)
-            sidebar.refreshDevices()
         })
     }
 
     //---- 数据配置 ----
+    //修改只在内存中, 保存工程时才写入
     function editTags() {
+        editor.step()
         var devices = Project.deviceNames()
         tableEditor.edit({title: '标签管理', icon: 'tag', noun: '标签', csv: true,
             fields: Schema.tagFields(devices), columns: Schema.tagColumns, rows: Project.readAll('tag'),
@@ -86,9 +86,7 @@ AppWindow {
                         return renamed.hasOwnProperty(a.tag) ? Object.assign(a, {tag: renamed[a.tag]}) : a
                     }))
                     editor.renameTags(renamed)
-                    editor.save()
                 }
-                properties.rebuild()
                 warnMissingTags(rows)
             }})
     }
@@ -102,12 +100,14 @@ AppWindow {
         if(missing.length) showMessage('控件或报警仍在引用不存在的标签: ' + missing.slice(0, 5).join(', ') + (missing.length > 5 ? ' 等' : ''))
     }
     function editAlarms() {
+        editor.step()
         var tags = Project.readAll('tag').map(function(t) { return t.name })
         tableEditor.edit({title: '报警配置', icon: 'bell', noun: '报警', csv: true, fields: Schema.alarmFields(tags), columns: Schema.alarmColumns,
             rows: Project.readAll('alarm'), validate: Schema.checkAlarms,
             apply: function(rows) { Project.writeAll('alarm', rows) }})
     }
     function editUsers() {
+        editor.step()
         tableEditor.edit({title: '用户权限', icon: 'users', noun: '用户', fields: Schema.userFields, columns: Schema.userColumns,
             rows: Project.readAll('user'), validate: Schema.checkUsers, apply: function(rows) {
                 Project.writeAll('user', rows.map(function(r) {
@@ -317,6 +317,7 @@ AppWindow {
 
     Sidebar {
         id: sidebar
+        objectName: 'sidebar'
         editor: editor
         width: 250
         anchors.top: parent.top
@@ -358,7 +359,6 @@ AppWindow {
     }
     DeviceDialog {
         id: deviceDialog
-        onSaved: { sidebar.refreshDevices(); properties.rebuild() }
     }
     AppDialog {
         id: confirmDialog

@@ -6,10 +6,22 @@
 #include <QVector>
 #include <QtPlugin>
 
+//标签质量. 只有 Good 时数值有效
+enum TagQuality {
+    QualityGood,
+    QualityWaiting,     //还没有采集到数据
+    QualityOffline,     //设备断线或无应答
+    QualityAddress,     //设备拒绝: 地址不存在
+    QualityDevice,      //设备返回其他异常
+    QualityStale,       //长时间没有更新
+    QualityConfig       //设备或驱动不存在
+};
+
 struct TagDef
 {
     QString name;
     QString type = "UInt16";
+    QString unit;
     QString device;             //空: 内存变量
     QString area = "保持寄存器";
     int address = 0;
@@ -34,16 +46,16 @@ public:
 
     virtual void start() = 0;
     virtual void stop() = 0;
-    //raw 是换算前的设备值; 返回空串表示已接收, 否则为错误原因
-    virtual QString write(const QString &tag, double raw) = 0;
+    //raw 是换算前的设备值. 返回空串表示已接收, 之后必须发一次 writeFinished(id); 否则为错误原因
+    virtual QString write(const QString &tag, double raw, int id) = 0;
     virtual int requestCount() const = 0;
     virtual int errorCount() const = 0;
 
 signals:
     void stateChanged(int state);
     void valueRead(const QString &tag, double raw);
-    void tagBad(const QString &tag);
-    void writeFailed(const QString &tag, const QString &error);
+    void tagBad(const QString &tag, int quality);
+    void writeFinished(int id, const QString &error);       //设备已应答; 空串为成功
 };
 
 class DriverPlugin
@@ -54,7 +66,8 @@ public:
     virtual Driver *create(const QVariantMap &config, const QVector<TagDef> &tags, QObject *parent) = 0;
 };
 
-#define DriverPlugin_iid "apc.DriverPlugin/1.0"
+//TagDef 或接口有改动时升级版本号, 旧插件会被拒绝加载而不是崩溃
+#define DriverPlugin_iid "apc.DriverPlugin/4.0"
 Q_DECLARE_INTERFACE(DriverPlugin, DriverPlugin_iid)
 
 #endif // DRIVER_H

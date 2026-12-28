@@ -1,96 +1,81 @@
 #ifndef ENGINE_H
 #define ENGINE_H
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QObject>
+#include <QReadWriteLock>
 #include <QTimer>
 #include <QVariant>
+#include <memory>
 #include "alarms.h"
 #include "driver.h"
-#include "history.h"
-#include "projectdb.h"
-#include "users.h"
+#include "storage.h"
 
-//供界面绑定的标签, 只为界面用到的标签创建
-class TagItem : public QObject
+class ProjectDb;
+
+struct TagState
 {
-    Q_OBJECT
-    Q_PROPERTY(QVariant value READ value NOTIFY valueChanged)   //无效值为 undefined
-    Q_PROPERTY(QString unit READ unit CONSTANT)
-
-public:
-    TagItem(const QVariant &value, const QString &unit, QObject *parent)
-        : QObject(parent), m_value(value), m_unit(unit) {}
-
-    QVariant value() const { return m_value; }
-    QString unit() const { return m_unit; }
-    void setValue(const QVariant &value)
-    {
-        m_value = value;
-        emit valueChanged();
-    }
-
-signals:
-    void valueChanged();
-
-private:
-    QVariant m_value;
-    QString m_unit;
+    QVariant value;                 //质量不是 Good 时为无效 QVariant
+    int quality = QualityConfig;
+    qint64 time = 0;                //最近一次采集成功的时间, 0 为从未成功
 };
 
-//运行引擎: 加载工程, 管理驱动和标签, 分发数据给界面, 报警和历史
+//运行引擎: 管理驱动, 标签, 报警和历史, 不涉及界面. 在采集线程创建和运行, 界面通过 Runtime 访问
 class Engine : public QObject
 {
     Q_OBJECT
-    Q_PROPERTY(Alarms *alarms READ alarms CONSTANT)
-    Q_PROPERTY(Users *users READ users CONSTANT)
-    Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged)     //[{name, state}]
-
 public:
     explicit Engine(QObject *parent = nullptr);
     ~Engine() override;
 
     bool load(const QString &project, const QString &pluginDir);
-    bool hasPages() const { return !m_project.read("page").isEmpty(); }
+    QString error() const { return m_error; }
     void start();
     void stop();
 
-    Alarms *alarms() { return &m_alarms; }
-    Users *users() { return &m_users; }
+    //以下五个可在任意线程调用 (加载后标签定义不再变化)
+    TagState state(const QString &tag) const;
+    QVariant value(const QString &tag) const { return state(tag).value; }
+    const TagDef *definition(const QString &tag) const; //不存在时为 null
+    QStringList tagNames() const { return m_order; }
+    Storage &storage() { return *m_storage; }
+
+    Alarms &alarms() { return m_alarms; }
     QVariantList devices() const;
-    QVariant value(const QString &tag) const;
+    QString statistics() const;
 
-    Q_INVOKABLE TagItem *tag(const QString &name);      //不存在时为 null
-    Q_INVOKABLE QStringList tagNames() const { return m_order; }
-    Q_INVOKABLE QString statistics() const;
-
-    //返回空串表示成功, 否则为错误原因
-    //automatic: 定时/报警等自动脚本发起, 不检查登录权限
-    Q_INVOKABLE QString write(const QString &tag, const QVariant &value, bool automatic = false);
-
-    Q_INVOKABLE QVariantList history(const QString &tag, double from, double to, int maxPoints = 600);
-    Q_INVOKABLE bool exportHistory(const QStringList &tags, double from, double to, const QUrl &file);
-    Q_INVOKABLE QVariantList logs(const QString &category = QString(), int limit = 200);
+    //返回空串表示已提交, 设备应答后发 writeFinished(id); 否则为错误原因. 权限由 Runtime 检查
+    QString write(const QString &tag, const QVariant &value, const QString &user, bool automatic, int id);
 
 signals:
-    void devicesChanged();
+    void alarmsChanged(const QVariantList &list, int unacked);
+    void alarmRaised(const QString &script);
+    void devicesChanged(const QVariantList &devices);
+    void writeFinished(int id, const QString &tag, const QString &error);
     void failed(const QString &message);
 
 private slots:
     void onDriverState(int state);
     void onValueRead(const QString &tag, double raw);
-    void onTagBad(const QString &tag);
-    void onWriteFailed(const QString &tag, const QString &error);
+    void onTagBad(const QString &tag, int quality);
+    void onWriteFinished(int id, const QString &error);
 
 private:
     struct Tag {
         TagDef def;
-        QString unit;
-        double value = 0;
-        bool good = false;
+        double value = 0;       //value, quality, time 的修改由 m_lock 保护
+        int quality = QualityWaiting;
+        qint64 time = 0;
+        qint64 updated = 0;     //同 time, 但用不受改系统时间影响的时钟, 判断过期用
         double stored = 0;
         bool hasStored = false;
-        TagItem *item = nullptr;
+
+        bool good() const { return quality == QualityGood; }
+    };
+    struct Write {
+        QString tag, user, text;
+        bool logged;
     };
     struct Device {
         QString name;
@@ -98,23 +83,25 @@ private:
         QString state = "离线";
     };
 
-    void loadTags();
-    void loadAlarms();
-    void loadDevices(const QString &pluginDir);
+    void loadTags(const ProjectDb &project);
+    void loadAlarms(const ProjectDb &project);
+    void loadDevices(const ProjectDb &project, const QString &pluginDir);
     void apply(Tag &tag, double value);
     void markGap(Tag &tag);
-    void log(const QString &category, const QString &text);
+    void checkStale();
+    void log(const QString &category, const QString &text, const QString &user = QString());
 
-    ProjectDb m_project;
-    History m_history{m_project};
-    Users m_users;
-    Alarms m_alarms{m_users};
+    mutable QReadWriteLock m_lock;
+    std::unique_ptr<Storage> m_storage;
+    Alarms m_alarms;
     QHash<QString, Tag> m_tags;
     QStringList m_order;
     QVector<Device> m_devices;
-    int m_keepDays = 90;
-    QTimer m_flush;
     QVector<QTimer *> m_periodic;
+    QHash<int, Write> m_writes;     //等待设备应答
+    QElapsedTimer m_clock;
+    QString m_error;
+    bool m_running = false;
 };
 
 #endif // ENGINE_H

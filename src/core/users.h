@@ -9,10 +9,6 @@
 class Users : public QObject
 {
     Q_OBJECT
-    Q_PROPERTY(bool enabled READ enabled CONSTANT)
-    Q_PROPERTY(QString name READ name NOTIFY changed)
-    Q_PROPERTY(int level READ level NOTIFY changed)
-
 public:
     using QObject::QObject;
 
@@ -22,8 +18,8 @@ public:
     int level() const { return m_level; }
     bool canOperate() const { return m_level >= 1; }
 
-    Q_INVOKABLE bool login(const QString &name, const QString &password);
-    Q_INVOKABLE void logout();
+    bool login(const QString &name, const QString &password);
+    void logout();
 
     static QString hashPassword(const QString &password, const QString &salt);
 

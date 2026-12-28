@@ -58,7 +58,7 @@ Rectangle {
             console.warn('未知控件类型: ' + data.type)
             return null
         }
-        var item = factory.createObject(content, {type: data.type, runMode: runMode, editor: editor})
+        var item = factory.createObject(content, {type: data.type, page: page, runMode: runMode, editor: editor})
         item.restore(data)
         controls = controls.concat([item])
         return item

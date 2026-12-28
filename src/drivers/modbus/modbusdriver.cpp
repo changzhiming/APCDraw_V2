@@ -201,10 +201,12 @@ void ModbusDriver::onClientState(QModbusDevice::State state)
         m_connectTimeout.stop();
         m_tick.stop();
         //断线期间的写操作不能在重连后补发
+        if (m_writing)
+            finishWrite(m_writing, "通讯中断, 无法确认是否写入");
         while (!m_writes.isEmpty())
-            emit writeFailed(m_writes.dequeue().tag.name, "设备离线");
+            finishWrite(m_writes.dequeue().id, "设备离线");
         for (const TagDef &tag : m_tags)
-            emit tagBad(tag.name);
+            emit tagBad(tag.name, QualityOffline);
         if (m_running) {
             setState(Reconnecting);
             m_reconnect.start();
@@ -222,7 +224,7 @@ void ModbusDriver::setState(State state)
     emit stateChanged(state);
 }
 
-QString ModbusDriver::write(const QString &name, double raw)
+QString ModbusDriver::write(const QString &name, double raw, int id)
 {
     if (!m_tags.contains(name))
         return "标签不存在";
@@ -236,7 +238,7 @@ QString ModbusDriver::write(const QString &name, double raw)
     if (type == QModbusDataUnit::HoldingRegisters && tag.type != "Bool" && !encode(tag, raw, m_wordSwap, words))
         return "数值超出数据类型范围";
 
-    m_writes.enqueue({tag, raw});
+    m_writes.enqueue({tag, raw, id});
     pump();
     return QString();
 }
@@ -284,10 +286,16 @@ void ModbusDriver::read(int index)
                     emit valueRead(tag.name, decode(tag, unit.values().mid(at, registerCount(tag.type)), m_wordSwap));
             }
         } else {
-            for (const TagDef &tag : block.tags)
-                emit tagBad(tag.name);
-            if (reply->rawResult().exceptionCode() == QModbusPdu::IllegalDataAddress)
+            const bool address = reply->error() == QModbusDevice::ProtocolError
+                    && reply->rawResult().exceptionCode() == QModbusPdu::IllegalDataAddress;
+            if (address && block.tags.size() > 1) {
                 splitBlock(index);
+            } else {
+                const int quality = address ? QualityAddress
+                        : reply->error() == QModbusDevice::ProtocolError ? QualityDevice : QualityOffline;
+                for (const TagDef &tag : block.tags)
+                    emit tagBad(tag.name, quality);
+            }
         }
         finished(reply);
     });
@@ -297,8 +305,6 @@ void ModbusDriver::read(int index)
 void ModbusDriver::splitBlock(int index)
 {
     const Block whole = m_blocks[index];
-    if (whole.tags.size() < 2)
-        return;
     const int half = whole.tags.size() / 2;
     Block parts[2] = {whole, whole};
     parts[0].tags = whole.tags.mid(0, half);
@@ -324,58 +330,69 @@ void ModbusDriver::refresh(const QString &tag)
     }
 }
 
+void ModbusDriver::finishWrite(int id, const QString &error)
+{
+    if (id == m_writing)
+        m_writing = 0;
+    emit writeFinished(id, error);
+}
+
 void ModbusDriver::sendWrite(const Write &write)
 {
-    const TagDef tag = write.tag;
+    const TagDef &tag = write.tag;
     const QModbusDataUnit::RegisterType type = areaType(tag.area);
+    m_writing = write.id;
 
     if (type == QModbusDataUnit::Coils) {
-        sendUnit(tag.name, QModbusDataUnit(type, tag.address, QVector<quint16>{quint16(write.raw != 0)}));
+        sendUnit(write, QModbusDataUnit(type, tag.address, QVector<quint16>{quint16(write.raw != 0)}));
     } else if (tag.type != "Bool") {
         QVector<quint16> words;
         encode(tag, write.raw, m_wordSwap, words);
-        sendUnit(tag.name, QModbusDataUnit(type, tag.address, words));
+        sendUnit(write, QModbusDataUnit(type, tag.address, words));
     } else {
         //寄存器中的位: 先读出原值再改写
         ++m_requests;
         QModbusReply *reply = m_client.sendReadRequest(QModbusDataUnit(type, tag.address, quint16(1)), m_unit);
         if (!reply) {
             ++m_errors;
-            emit writeFailed(tag.name, m_client.errorString());
+            finishWrite(write.id, m_client.errorString());
             return;
         }
         m_busy = true;
-        const bool on = write.raw != 0;
-        connect(reply, &QModbusReply::finished, this, [this, reply, tag, on, type]() {
+        connect(reply, &QModbusReply::finished, this, [this, reply, write, type]() {
             if (reply->error() != QModbusDevice::NoError) {
-                emit writeFailed(tag.name, reply->errorString());
+                if (m_writing == write.id)
+                    finishWrite(write.id, reply->errorString());
                 finished(reply);
                 return;
             }
+            const int bit = write.tag.bit;
             quint16 word = reply->result().value(0);
-            word = on ? quint16(word | (1u << tag.bit)) : quint16(word & ~(1u << tag.bit));
+            word = write.raw != 0 ? quint16(word | (1u << bit)) : quint16(word & ~(1u << bit));
             reply->deleteLater();
             m_busy = false;
-            sendUnit(tag.name, QModbusDataUnit(type, tag.address, QVector<quint16>{word}));
+            sendUnit(write, QModbusDataUnit(type, write.tag.address, QVector<quint16>{word}));
         });
     }
 }
 
-void ModbusDriver::sendUnit(const QString &tag, const QModbusDataUnit &unit)
+void ModbusDriver::sendUnit(const Write &write, const QModbusDataUnit &unit)
 {
     ++m_requests;
     QModbusReply *reply = m_client.sendWriteRequest(unit, m_unit);
     if (!reply) {
         ++m_errors;
-        emit writeFailed(tag, m_client.errorString());
+        finishWrite(write.id, m_client.errorString());
         return;
     }
     m_busy = true;
-    connect(reply, &QModbusReply::finished, this, [this, reply, tag]() {
-        if (reply->error() != QModbusDevice::NoError)
-            emit writeFailed(tag, reply->errorString());
-        else
-            refresh(tag);
+    connect(reply, &QModbusReply::finished, this, [this, reply, write]() {
+        const bool ok = reply->error() == QModbusDevice::NoError;
+        if (ok)
+            refresh(write.tag.name);
+        //断线时可能已经按失败处理过
+        if (m_writing == write.id)
+            finishWrite(write.id, ok ? QString() : reply->errorString());
         finished(reply);
     });
 }

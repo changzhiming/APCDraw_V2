@@ -1,6 +1,7 @@
 #include "projectdb.h"
 #include <QDateTime>
 #include <QDebug>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -9,7 +10,9 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QUuid>
+#include "history.h"
 
+static const int formatVersion = 2;
 static const char *const kinds[] = {"page", "device", "tag", "alarm", "user"};
 
 ProjectDb::ProjectDb() : m_connection(QUuid::createUuid().toString()) {}
@@ -29,29 +32,117 @@ bool ProjectDb::connect(const QString &path)
     return m_db.open();
 }
 
+QString ProjectDb::historyPath(const QString &project)
+{
+    const QFileInfo info(project);
+    return info.absoluteDir().filePath(info.completeBaseName() + ".history.db");
+}
+
 bool ProjectDb::open(const QString &path)
 {
-    if (!QFileInfo(path).isFile() || !connect(path) || meta("format") != "apcdraw" || !prepare()) {
-        close();
-        return false;
-    }
-    return true;
+    m_error.clear();
+    if (!QFileInfo(path).isFile())
+        m_error = "文件不存在";
+    else if (!connect(path) || meta("format") != "apcdraw")
+        m_error = "不是 apc 工程文件";
+    else if (meta("version").toInt() > formatVersion)
+        m_error = "工程由更新版本的软件保存, 请升级软件后再打开";
+    else if (!prepare() || !upgrade())
+        m_error = "工程文件无法写入或已损坏";
+    if (m_error.isEmpty())
+        return true;
+    close();
+    return false;
 }
 
 bool ProjectDb::create(const QString &path)
 {
     close();
+    if (path.isEmpty())
+        return false;
+    //同名旧工程的历史数据不能混进新工程
+    const QString history = historyPath(path);
+    const QString kept = history + "." + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss");
     for (const char *suffix : {"", "-wal", "-shm"}) {
-        const QString file = path + suffix;
-        if (QFile::exists(file) && !QFile::remove(file))
+        if (QFile::exists(path + suffix) && !QFile::remove(path + suffix))
+            return false;
+        if (QFile::exists(history + suffix) && !QFile::rename(history + suffix, kept + suffix))
             return false;
     }
-    if (path.isEmpty() || !connect(path) || !prepare()) {
+    if (!connect(path) || !prepare()) {
         close();
         return false;
     }
     QSqlQuery query(m_db);
-    return query.exec("INSERT OR REPLACE INTO meta VALUES('format', 'apcdraw')");
+    return query.exec("INSERT OR REPLACE INTO meta VALUES('format', 'apcdraw')")
+        && query.exec(QString("INSERT OR REPLACE INTO meta VALUES('version', '%1')").arg(formatVersion));
+}
+
+//按版本逐级升级. 修改格式时把 formatVersion 加一, 并在这里补上对应的步骤
+bool ProjectDb::upgrade()
+{
+    const int version = qMax(1, meta("version").toInt());
+    if (version == formatVersion)
+        return true;
+    QSqlQuery query(m_db);
+    auto run = [&query](const QString &statement) {
+        if (query.exec(statement))
+            return true;
+        qWarning() << "工程升级失败:" << query.lastError().text() << statement;
+        return false;
+    };
+
+    if (version < 2) {
+        //历史数据和日志移到单独的文件. 先完整复制再删除, 中途断电可以重来
+        query.exec("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('history', 'log')");
+        const bool hasHistory = query.next() && query.value(0).toInt() == 2;
+        query.finish();
+        if (hasHistory) {
+            QString target = historyPath(path());
+            if (!run("ATTACH '" + target.replace("'", "''") + "' AS target"))
+                return false;
+            bool ok = m_db.transaction();
+            for (const QString &statement : History::schema("target"))
+                ok = ok && run(statement);
+            for (const char *table : {"history", "log"}) {
+                ok = ok && run(QString("INSERT INTO target.%1 SELECT * FROM main.%1 "
+                                       "WHERE NOT EXISTS (SELECT 1 FROM target.%1)").arg(table));
+            }
+            ok = ok && m_db.commit();
+            if (!ok)
+                m_db.rollback();
+            query.finish();
+            if (!run("DETACH target") || !ok)
+                return false;
+        }
+    }
+
+    if (!m_db.transaction())
+        return false;
+    bool ok = true;
+    if (version < 2) {
+        ok = run("DROP TABLE IF EXISTS history") && run("DROP TABLE IF EXISTS log");
+        //早期拼写错误的字段名. 历史版本里的 JSON 多一层转义
+        const char *const names[][2] = {
+            {"windowWith", "windowWidth"}, {"windowheight", "windowHeight"}, {"levealJS", "leaveJS"},
+            {"childsTimerInteral", "controlInterval"}, {"timerInteral", "timerInterval"}, {"runjs", "runJS"},
+            {"pressjs", "pressJS"}, {"returnjs", "returnJS"}, {"fontsize", "fontSize"},
+            {"fontbold", "fontBold"}, {"fontfamily", "fontFamily"}};
+        for (const auto &name : names) {
+            ok = ok && run(QString("UPDATE item SET data=replace(data, '\"%1\":', '\"%2\":') WHERE kind='page'")
+                           .arg(name[0], name[1]))
+                    && run(QString("UPDATE snapshot SET data=replace(data, '\\\"%1\\\":', '\\\"%2\\\":')")
+                           .arg(name[0], name[1]));
+        }
+    }
+    ok = ok && run(QString("INSERT OR REPLACE INTO meta VALUES('version', '%1')").arg(formatVersion));
+    query.finish();
+    if (!ok || !m_db.commit()) {
+        m_db.rollback();
+        return false;
+    }
+    query.exec("VACUUM");
+    return true;
 }
 
 bool ProjectDb::prepare()
@@ -63,10 +154,7 @@ bool ProjectDb::prepare()
         "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)",
         "CREATE TABLE IF NOT EXISTS item(kind TEXT, name TEXT, seq INTEGER, data TEXT, PRIMARY KEY(kind, name))",
         "CREATE TABLE IF NOT EXISTS asset(name TEXT PRIMARY KEY, data BLOB)",
-        "CREATE TABLE IF NOT EXISTS snapshot(id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER, data TEXT)",
-        "CREATE TABLE IF NOT EXISTS history(tag TEXT, time INTEGER, value REAL)",
-        "CREATE INDEX IF NOT EXISTS history_tag_time ON history(tag, time)",
-        "CREATE TABLE IF NOT EXISTS log(time INTEGER, category TEXT, user TEXT, text TEXT)"};
+        "CREATE TABLE IF NOT EXISTS snapshot(id INTEGER PRIMARY KEY AUTOINCREMENT, time INTEGER, data TEXT)"};
     for (const char *statement : schema) {
         if (!query.exec(statement)) {
             qWarning() << "工程文件初始化失败:" << query.lastError().text();
@@ -97,26 +185,31 @@ QVector<ProjectDb::Row> ProjectDb::read(const QString &kind) const
     return rows;
 }
 
-bool ProjectDb::write(const QString &kind, const QVector<Row> &rows)
+bool ProjectDb::write(const QHash<QString, QVector<Row>> &all)
 {
     if (!isOpen() || !m_db.transaction())
         return false;
     QSqlQuery query(m_db);
-    query.prepare("DELETE FROM item WHERE kind=?");
-    query.addBindValue(kind);
-    bool ok = query.exec();
-    query.prepare("INSERT INTO item VALUES(?, ?, ?, ?)");
-    for (int i = 0; ok && i < rows.size(); ++i) {
-        query.addBindValue(kind);
-        query.addBindValue(rows[i].name);
-        query.addBindValue(i);
-        query.addBindValue(rows[i].data);
+    bool ok = true;
+    for (auto it = all.cbegin(); ok && it != all.cend(); ++it) {
+        const QVector<Row> &rows = it.value();
+        query.prepare("DELETE FROM item WHERE kind=?");
+        query.addBindValue(it.key());
         ok = query.exec();
+        query.prepare("INSERT INTO item VALUES(?, ?, ?, ?)");
+        for (int i = 0; ok && i < rows.size(); ++i) {
+            query.addBindValue(it.key());
+            query.addBindValue(rows[i].name);
+            query.addBindValue(i);
+            query.addBindValue(rows[i].data);
+            ok = query.exec();
+        }
     }
+    const QString error = query.lastError().text();
     query.finish();
     if (ok && m_db.commit())
         return true;
-    qWarning() << "工程文件写入失败:" << kind << query.lastError().text();
+    qWarning() << "工程文件写入失败:" << error << m_db.lastError().text();
     m_db.rollback();
     return false;
 }
@@ -198,14 +291,14 @@ bool ProjectDb::restore(qint64 id)
     }
     snapshot();     //恢复前保留当前版本
     const QJsonObject all = QJsonDocument::fromJson(data.toUtf8()).object();
+    QHash<QString, QVector<Row>> restored;
     for (const char *kind : kinds) {
         QVector<Row> rows;
         for (const QJsonValue &value : all.value(kind).toArray())
             rows.append({value.toArray().at(0).toString(), value.toArray().at(1).toString()});
-        if (!write(kind, rows))
-            return false;
+        restored.insert(kind, rows);
     }
-    return true;
+    return write(restored);
 }
 
 bool ProjectDb::copyTo(const QString &path) const

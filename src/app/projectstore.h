@@ -18,11 +18,13 @@ public:
     QString path() const { return m_db.path(); }
 
     Q_INVOKABLE bool open(const QString &path);
+    Q_INVOKABLE QString error() const { return m_error; }     //open 失败的原因
     Q_INVOKABLE bool create(const QString &path);
     Q_INVOKABLE bool saveAs(const QString &path);
 
     Q_INVOKABLE QStringList read(const QString &kind) const;
-    Q_INVOKABLE bool write(const QString &kind, const QStringList &names, const QStringList &data);
+    //{类别: {names: [], data: []}}, 要么全部写入要么都不改
+    Q_INVOKABLE bool write(const QVariantMap &all);
 
     Q_INVOKABLE bool snapshot() { return m_db.snapshot(); }
     Q_INVOKABLE QVariantList snapshots() const { return m_db.snapshots(); }
@@ -39,6 +41,7 @@ private:
     bool switchTo(const QString &path);
 
     ProjectDb m_db;
+    QString m_error;
     mutable QHash<QString, QUrl> m_images;
 };
 

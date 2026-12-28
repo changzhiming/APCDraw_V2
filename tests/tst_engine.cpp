@@ -2,10 +2,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QModbusTcpServer>
+#include <QSqlQuery>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
-#include "core/engine.h"
+#include "core/history.h"
 #include "core/projectdb.h"
+#include "core/runtime.h"
 
 //用内置的 Modbus TCP 从站模拟设备
 class TestEngine : public QObject
@@ -75,8 +79,7 @@ private slots:
     //屏蔽: 恢复后仍能解除; 解除时条件成立则重新报警
     void alarmShelving()
     {
-        Users users;
-        Alarms alarms(users);
+        Alarms alarms;
         QSignalSpy raised(&alarms, &Alarms::raised);
         AlarmRule rule;
         rule.name = "a";
@@ -84,27 +87,26 @@ private slots:
         alarms.addRule("t", rule);
         alarms.check("t", 20);
         QCOMPARE(raised.count(), 1);
-        alarms.shelve("a", true);
+        alarms.shelve("a", true, "op");
         QCOMPARE(alarms.unacked(), 0);
-        alarms.acknowledge("a");
+        alarms.acknowledge("a", "op");
         alarms.check("t", 0);
         QCOMPARE(alarms.list().size(), 1);
         alarms.check("t", 20);
         QCOMPARE(raised.count(), 1);
-        alarms.shelve("a", false);
+        alarms.shelve("a", false, "op");
         QCOMPARE(raised.count(), 2);
         QCOMPARE(alarms.unacked(), 1);
-        alarms.shelve("a", true);
+        alarms.shelve("a", true, "op");
         alarms.check("t", 0);
-        alarms.shelve("a", false);
+        alarms.shelve("a", false, "op");
         QVERIFY(alarms.list().isEmpty());
     }
 
     void historyCleanup()
     {
-        ProjectDb db;
-        QVERIFY(db.create(m_dir.filePath("h.apc")));
-        History history(db);
+        History history(m_dir.filePath("h.history.db"));
+        QVERIFY(history.open());
         const qint64 now = QDateTime::currentMSecsSinceEpoch(), old = now - 10 * 86400000LL;
         for (int i = 0; i < 6000; ++i)
             history.add("t", old + i, i);
@@ -114,6 +116,149 @@ private slots:
         history.cleanup(5);
         QVERIFY(history.query("t", old, old + 6000, 1000000).isEmpty());
         QCOMPARE(history.query("t", now - 10, now + 1, 1000000).size(), 1);
+    }
+
+    //历史库损坏: 改名保留, 新建后继续记录
+    void historyBroken()
+    {
+        const QString path = m_dir.filePath("broken.history.db");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QByteArray(8192, 'x'));
+        file.close();
+        History history(path);
+        QVERIFY(history.open());
+        history.log("系统", "", "x");
+        QVERIFY(history.flush());
+        QCOMPARE(history.logs("", 10).size(), 1);
+        QCOMPARE(QDir(m_dir.path()).entryList({"broken.history.db.broken-*"}).size(), 1);
+    }
+
+    //版本 1 的工程: 历史和日志在工程文件里, 有拼错的字段名
+    void upgrade()
+    {
+        const QString path = m_dir.filePath("old.apc");
+        const QString page = "{\"pageInfo\":{\"windowWith\":900,\"levealJS\":\"x\"}}";
+        {
+            ProjectDb db;
+            QVERIFY(db.create(path));
+            QVERIFY(db.write("page", {{"a", page}}) && db.snapshot());
+            QSqlQuery query(db.database());
+            QVERIFY(query.exec("DELETE FROM meta WHERE key='version'"));
+            for (const QString &statement : History::schema())
+                QVERIFY(query.exec(statement));
+            QVERIFY(query.exec("INSERT INTO history VALUES('t', 1000, 5)"));
+            QVERIFY(query.exec("INSERT INTO log VALUES(1000, '系统', '', 'old')"));
+        }
+        ProjectDb db;
+        QVERIFY2(db.open(path), qPrintable(db.error()));
+        QVERIFY(db.read("page").first().data.contains("\"windowWidth\":900"));
+        QVERIFY(db.read("page").first().data.contains("\"leaveJS\""));
+        QVERIFY(db.restore(db.snapshots().first().toMap().value("id").toLongLong()));
+        QVERIFY(db.read("page").first().data.contains("\"windowWidth\":900"));
+        QVERIFY(!db.database().tables().contains("history") && !db.database().tables().contains("log"));
+        {
+            History history(ProjectDb::historyPath(path));
+            QVERIFY(history.open());
+            QCOMPARE(history.query("t", 0, 2000, 100).size(), 1);
+            QCOMPARE(history.logs("", 10).size(), 1);
+        }
+
+        //更新版本保存的工程拒绝打开
+        QVERIFY(QSqlQuery(db.database()).exec("UPDATE meta SET value='999' WHERE key='version'"));
+        QVERIFY(!db.open(path));
+        QVERIFY(db.error().contains("更新版本"));
+
+        //新建同名工程: 旧历史改名保留
+        QVERIFY(db.create(path));
+        QVERIFY(!QFile::exists(ProjectDb::historyPath(path)));
+        QCOMPARE(QDir(m_dir.path()).entryList({"old.history.db.*"}).size(), 1);
+    }
+
+    //界面线程卡住时, 采集, 报警和存储照常
+    void uiBlocked()
+    {
+        const QString path = m_dir.filePath("ui.apc");
+        QVERIFY(QFile::copy(m_dir.filePath("p.apc"), path));
+        {
+            ProjectDb db;
+            QVERIFY(db.open(path));
+            QVERIFY(db.write("page", {{"a", "{}"}}));
+        }
+        setReg(0, 100);
+        Runtime runtime;
+        QVERIFY2(runtime.load(path, QCoreApplication::applicationDirPath() + "/drivers"), qPrintable(runtime.error()));
+        runtime.start();
+        TagItem *item = runtime.tag("temp");
+        QVERIFY(item && item == runtime.tag("temp") && !runtime.tag("nothing"));
+        QTRY_COMPARE(item->value().toDouble(), 10.0);
+
+        //从站放在测试线程, 会一起卡住, 所以用内存变量验证
+        QCOMPARE(runtime.write("mem", 1, true), QString());
+        QThread::msleep(1500);
+        QFile history(ProjectDb::historyPath(path));
+        QVERIFY(history.exists());
+        {
+            History reader(history.fileName());
+            QVERIFY(reader.open());
+            QVERIFY(!reader.query("mem", 0, QDateTime::currentMSecsSinceEpoch(), 100).isEmpty());
+        }
+
+        //权限, 写入, 只刷新被引用的标签
+        QVERIFY(!runtime.write("temp", 1).isEmpty());
+        QVERIFY(!runtime.login("op", "bad"));
+        QVERIFY(runtime.login("op", "123"));
+        //从站随测试线程一起卡住过, 引擎应已发现断线, 随后自动重连
+        QTRY_VERIFY(item->value().isValid() && runtime.devices().first().toMap()["state"] != "重连中");
+        runtime.acknowledge("通讯:plc");
+        QTRY_COMPARE(runtime.unacked(), 0);
+        QCOMPARE(runtime.watchedCount(), 0);
+        {
+            QSignalSpy spy(item, &TagItem::valueChanged);
+            QCOMPARE(runtime.watchedCount(), 1);
+            QCOMPARE(runtime.write("temp", 60), QString());
+            QTRY_COMPARE(spy.count(), 1);
+            QTRY_COMPARE(runtime.unacked(), 1);
+        }
+        QCOMPARE(runtime.watchedCount(), 0);
+        runtime.acknowledge("hot");
+        QTRY_COMPARE(runtime.unacked(), 0);
+        runtime.stop();
+        QVERIFY(!runtime.write("mem", 1, true).isEmpty());
+        QVERIFY(!QFile::exists(history.fileName() + "-wal"));
+    }
+
+    //驱动没有新数据也没有报错: 数据过期
+    void stale()
+    {
+        //只应答第一次请求, 之后连接还在但不再应答
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 15021));
+        bool answered = false;
+        connect(&server, &QTcpServer::newConnection, this, [&]() {
+            QTcpSocket *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, this, [socket, &answered]() {
+                const QByteArray request = socket->readAll();
+                if (!answered)
+                    socket->write(request.left(2) + QByteArray("\0\0\0\5\1\3\2\0\7", 9));
+                answered = true;
+            });
+        });
+        const QString path = m_dir.filePath("stale.apc");
+        {
+            ProjectDb db;
+            QVERIFY(db.create(path));
+            QVERIFY(db.write("device", {row({{"name", "plc"}, {"url", "127.0.0.1"}, {"port", "15021"}, {"timeout", 60000}})}));
+            QVERIFY(db.write("tag", {row(tag("a", "UInt16", 0)), row({{"name", "orphan"}, {"device", "没有"}})}));
+        }
+        Engine engine;
+        QVERIFY(engine.load(path, QCoreApplication::applicationDirPath() + "/drivers"));
+        engine.start();
+        QCOMPARE(engine.state("orphan").quality, int(QualityConfig));
+        QTRY_VERIFY(engine.value("a").isValid());
+        QTRY_COMPARE_WITH_TIMEOUT(engine.state("a").quality, int(QualityStale), 10000);
+        QVERIFY(!engine.value("a").isValid());
+        QVERIFY(engine.state("a").time > 0);
     }
 
     //大量标签的加载时间不能随数量平方增长
@@ -139,7 +284,7 @@ private slots:
         engine.start();
         const qint64 load = timer.restart();
         for (int i = 0; i < count; ++i)
-            engine.write(QString("t%1").arg(i), i + 1, true);
+            engine.write(QString("t%1").arg(i), i + 1, QString(), true, i + 1);
         const qint64 update = timer.restart();
         engine.stop();
         qInfo() << count << "个标签: 加载" << load << "ms, 全部更新" << update << "ms, 存盘" << timer.elapsed() << "ms";
@@ -208,54 +353,60 @@ private slots:
         QTRY_COMPARE(engine.value("last").toDouble(), 7.0);
         QTRY_VERIFY(engine.value("last2").isValid());
         QVERIFY(!engine.value("beyond").isValid());
+        QCOMPARE(engine.state("beyond").quality, int(QualityAddress));
+        QCOMPARE(engine.state("temp").quality, int(QualityGood));
+        const qint64 sampled = engine.state("temp").time;
+        QTRY_VERIFY(engine.state("temp").time > sampled);   //值不变也更新时间
 
-        //权限
-        QVERIFY(!engine.write("temp", 1).isEmpty());
-        QVERIFY(!engine.users()->login("op", "bad"));
-        QVERIFY(engine.users()->login("op", "123"));
-
-        QCOMPARE(engine.write("temp", 60), QString());
+        int id = 0;
+        QSignalSpy finishedWrites(&engine, &Engine::writeFinished);
+        QCOMPARE(engine.write("temp", 60, "op", false, ++id), QString());
+        QCOMPARE(finishedWrites.count(), 0);
+        QTRY_COMPARE(finishedWrites.count(), 1);
+        QCOMPARE(finishedWrites.first()[0].toInt(), 1);
+        QCOMPARE(finishedWrites.first()[2].toString(), QString());
         QTRY_COMPARE(reg(0), quint16(600));
-        QTRY_COMPARE(engine.alarms()->unacked(), 1);
-        QCOMPARE(engine.write("flow", -1.5), QString());
+        QTRY_COMPARE(engine.alarms().unacked(), 1);
+        QCOMPARE(engine.write("flow", -1.5, "op", false, ++id), QString());
         QTRY_COMPARE(engine.value("flow").toDouble(), -1.5);
-        QCOMPARE(engine.write("bit3", true), QString());
+        QCOMPARE(engine.write("bit3", true, "op", false, ++id), QString());
         QTRY_COMPARE(reg(10), quint16(0x0009));
-        QCOMPARE(engine.write("coil", 1), QString());
+        QCOMPARE(engine.write("coil", 1, "op", false, ++id), QString());
         QTRY_COMPARE(engine.value("coil").toDouble(), 1.0);
-        QVERIFY(!engine.write("ro", 1).isEmpty());
-        QVERIFY(!engine.write("temp", 100000).isEmpty());
-        QVERIFY(!engine.write("temp", "abc").isEmpty());
-        QCOMPARE(engine.write("mem", 7), QString());
+        QVERIFY(!engine.write("ro", 1, "op", false, ++id).isEmpty());
+        QVERIFY(!engine.write("temp", 100000, "op", false, ++id).isEmpty());
+        QVERIFY(!engine.write("temp", "abc", "op", false, ++id).isEmpty());
+        QCOMPARE(engine.write("mem", 7, "op", false, ++id), QString());
         QCOMPARE(engine.value("mem").toDouble(), 7.0);
-
-        //界面绑定对象
-        TagItem *item = engine.tag("mem");
-        QVERIFY(item && item == engine.tag("mem") && !engine.tag("nothing"));
-        QSignalSpy spy(item, &TagItem::valueChanged);
-        QCOMPARE(engine.write("mem", 8), QString());
-        QCOMPARE(spy.count(), 1);
-        QCOMPARE(item->value().toDouble(), 8.0);
 
         //报警死区与确认
         setReg(0, 470);
         QTRY_COMPARE(engine.value("temp").toDouble(), 47.0);
-        QVERIFY(engine.alarms()->list().first().toMap().value("active").toBool());
+        QVERIFY(engine.alarms().list().first().toMap().value("active").toBool());
         setReg(0, 400);
-        QTRY_VERIFY(!engine.alarms()->list().first().toMap().value("active").toBool());
-        engine.alarms()->acknowledge("hot");
-        QVERIFY(engine.alarms()->list().isEmpty());
+        QTRY_VERIFY(!engine.alarms().list().first().toMap().value("active").toBool());
+        engine.alarms().acknowledge("hot", "op");
+        QVERIFY(engine.alarms().list().isEmpty());
 
         //历史
-        const double now = double(QDateTime::currentMSecsSinceEpoch());
-        QVERIFY(engine.history("temp", now - 60000, now + 1000).size() >= 3);
-        QVERIFY(!engine.logs("操作").isEmpty());
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        int samples = 0, logs = 0;
+        QSemaphore done;
+        engine.storage().post([&](History &history) {
+            samples = history.query("temp", now - 60000, now + 1000, 600).size();
+            logs = history.logs("操作", 200).size();
+            done.release();
+        });
+        QVERIFY(done.tryAcquire(1, 5000));
+        QVERIFY(samples >= 3);
+        QVERIFY(logs > 0);
 
         //断线重连
         m_server.disconnectDevice();
         QTRY_VERIFY(!engine.value("temp").isValid());
-        QTRY_VERIFY(engine.alarms()->unacked() > 0);
-        QVERIFY(!engine.write("temp", 1).isEmpty());
+        QCOMPARE(engine.state("temp").quality, int(QualityOffline));
+        QTRY_VERIFY(engine.alarms().unacked() > 0);
+        QVERIFY(!engine.write("temp", 1, "op", false, ++id).isEmpty());
         QVERIFY(listen());
         setReg(0, 100);
         QTRY_COMPARE_WITH_TIMEOUT(engine.value("temp").toDouble(), 10.0, 10000);

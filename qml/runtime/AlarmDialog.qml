@@ -17,7 +17,7 @@ AppDialog {
         anchors.fill: parent
         clip: true
         spacing: 2
-        model: Rt.alarms.list
+        model: Rt.alarms
         ScrollBar.vertical: ScrollBar {}
         delegate: Rectangle {
             width: parent ? parent.width : 0
@@ -35,8 +35,8 @@ AppDialog {
                     text: (modelData.active ? '报警中' : '已恢复') + (modelData.acked ? ' 已确认' : '') + (modelData.shelved ? ' 已屏蔽' : '')
                     color: modelData.active && !modelData.shelved ? Theme.fault : Theme.dim
                 }
-                AppButton { iconName: 'check'; text: '确认'; implicitHeight: 28; enabled: Rt.users.level >= 1 && !modelData.acked; onClicked: Rt.alarms.acknowledge(modelData.name) }
-                AppButton { iconName: modelData.shelved ? 'bell' : 'mute'; text: modelData.shelved ? '解除屏蔽' : '屏蔽'; implicitHeight: 28; enabled: Rt.users.level >= 1; onClicked: Rt.alarms.shelve(modelData.name, !modelData.shelved) }
+                AppButton { iconName: 'check'; text: '确认'; implicitHeight: 28; enabled: Rt.level >= 1 && !modelData.acked; onClicked: Rt.acknowledge(modelData.name) }
+                AppButton { iconName: modelData.shelved ? 'bell' : 'mute'; text: modelData.shelved ? '解除屏蔽' : '屏蔽'; implicitHeight: 28; enabled: Rt.level >= 1; onClicked: Rt.shelve(modelData.name, !modelData.shelved) }
             }
         }
     }

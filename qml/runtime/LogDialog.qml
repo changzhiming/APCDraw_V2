@@ -5,17 +5,23 @@ import "../shared"
 import "../components"
 
 AppDialog {
+    id: root
     title: '日志'
     iconName: 'log'
-    standardButtons: Dialog.Close
-    onAboutToShow: { filter.currentIndex = 0; list.model = Rt.logs() }
+    footer: Item {
+        implicitHeight: 46
+        AppButton { anchors.right: parent.right; anchors.rightMargin: 14; iconName: 'close'; text: '关闭'; onClicked: root.close() }
+    }
+    onAboutToShow: { filter.currentIndex = 0; load('') }
+
+    function load(category) { Rt.logs(category, function(rows) { list.model = rows }) }
 
     ColumnLayout {
         anchors.fill: parent
         AppComboBox {
             id: filter
             model: ['全部', '登录', '操作', '报警', '系统', '通讯']
-            onActivated: list.model = Rt.logs(index === 0 ? '' : textAt(index))
+            onActivated: load(index === 0 ? '' : textAt(index))
         }
         ListView {
             id: list

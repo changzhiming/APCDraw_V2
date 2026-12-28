@@ -1,5 +1,6 @@
 import QtQuick 2.14
 import App.Native 1.0
+import "../shared"
 import "../shared/Script.js" as GB
 import "../shared/Registry.js" as Registry
 
@@ -8,7 +9,9 @@ Item {
     id: control
 
     property string type
+    property var page: null
     property bool runMode: false
+    readonly property bool live: runMode && page !== null && page.active     //窗口正在显示
     property var editor: null
     property bool selected: false
     property var binding: ({})
@@ -72,27 +75,56 @@ Item {
         }
     }
 
+    //供脚本使用, 不弹确认框
     function write(v) { GB.write(binding.tag, v) }
+
+    //---- 操作员操作: 需要时先确认, 并显示写入结果 ----
+    property string writeState      //空, 写入中, 成功, 失败
+    Timer { id: writeTimer; interval: writeState === '失败' ? 4000 : 800; onTriggered: writeState = '' }
+
+    function send(v) {
+        writeTimer.stop()
+        writeState = '写入中'
+        GB.write(binding.tag, v, function(ok, error) {
+            writeState = ok ? '成功' : '失败'
+            writeTimer.restart()
+            if(!ok) GB.message('写入 ' + binding.tag + ' 失败: ' + error)
+        })
+    }
+    function confirmed(question, action) {
+        if(String(binding.confirm) === 'true') GB.confirm(question, action)
+        else action()
+    }
+    function operate(v) {
+        confirmed('确认将 "' + binding.tag + '" 设为 ' + v + ' ' + GB.unit(binding.tag) + ' ?', function() { send(v) })
+    }
+
+    //当前值无效时不能取反
+    function toggle() {
+        if(value === undefined) GB.message(binding.tag + ' 当前值无效 (' + GB.quality(binding.tag) + '), 不能操作')
+        else operate(value ? 0 : 1)
+    }
 
     //按钮点击
     function click() {
-        if(hasTag) {
-            var mode = binding.writeMode || '取反'
-            if(mode === '取反') write(value ? 0 : 1)
-            else if(mode === '置1') write(1)
-            else if(mode === '置0') write(0)
-            else if(mode === '写值') write(binding.writeValue)
+        var mode = binding.writeMode || '取反'
+        if(hasTag && mode === '取反' && value === undefined) return toggle()
+        var v = !hasTag || mode === '点动' ? undefined : mode === '取反' ? (value ? 0 : 1) : mode === '置1' ? 1 : mode === '置0' ? 0 : binding.writeValue
+        function run() {
+            if(v !== undefined) send(v)
+            runScript(pressJS)
         }
-        runScript(pressJS)
+        if(mode === '点动') run()
+        else confirmed('确认执行 "' + (text || type) + '" ?' + (v !== undefined ? '\n' + binding.tag + ' = ' + v : ''), run)
     }
     //点动: 按下置1, 松开置0
     function hold(down) {
-        if(hasTag && binding.writeMode === '点动') write(down ? 1 : 0)
+        if(hasTag && binding.writeMode === '点动') send(down ? 1 : 0)
     }
     //输入框回车/失去焦点
     function submit(input, accepted) {
         if(hasTag) {
-            if(accepted) write(input)
+            if(accepted) operate(input)
         } else {
             text = input
         }
@@ -107,4 +139,14 @@ Item {
     Loader { id: visual; anchors.fill: parent }
     DataBinding { id: link; control: control; colorProperty: Registry.get(control.type).colorTarget }
     Loader { id: frame; anchors.fill: parent; z: 1 }
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: -3
+        z: 2
+        visible: control.writeState !== ''
+        color: 'transparent'
+        radius: control.borderRadius + 3
+        border.width: 2
+        border.color: control.writeState === '失败' ? Theme.fault : control.writeState === '成功' ? Theme.ok : Theme.accent
+    }
 }
