@@ -1,11 +1,16 @@
 import QtQuick 2.14
 import QtQuick.Controls 2.14
+import QtQuick.Window 2.14
 import "../shared"
 
-//带工业风配色和消息提示的主窗口
+//带工业风配色和消息提示的主窗口. 不用系统标题栏, 各窗口自己放 WindowDrag 和 WindowButtons
 ApplicationWindow {
     id: window
+    readonly property var self: window
     visible: true
+    flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
+    minimumWidth: 640
+    minimumHeight: 420
     font.pixelSize: Theme.fontSize
 
     palette.window: Theme.panel
@@ -28,6 +33,14 @@ ApplicationWindow {
 
     background: Rectangle { color: Theme.background }
 
+    WindowResize {
+        parent: window.contentItem.parent
+        anchors.fill: parent
+        z: 10
+        window: self
+        visible: window.visibility === Window.Windowed
+    }
+
     function showMessage(text) {
         toastText.text = text
         toast.open()
@@ -41,7 +54,7 @@ ApplicationWindow {
         y: window.height - height - 80
         padding: 14
         closePolicy: Popup.NoAutoClose
-        background: Rectangle { color: '#1f2937'; radius: 6 }
+        background: Rectangle { color: Theme.runBar; border.color: Theme.runBarAccent; radius: Theme.radius }
         contentItem: Label { id: toastText; font.pixelSize: 15; color: '#ffffff' }
     }
     Timer { id: toastTimer; interval: 2200; onTriggered: toast.close() }

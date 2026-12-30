@@ -2,10 +2,11 @@
 #define SYSTEM_H
 
 #include <QObject>
+#include <QPoint>
 #include <QStringList>
 #include <QUrl>
 
-//与工程无关的系统功能: 最近工程, 文本文件, 密码
+//与工程无关的系统功能: 最近工程, 文本文件, 密码, 鼠标位置
 class System : public QObject
 {
     Q_OBJECT
@@ -25,6 +26,9 @@ public:
     Q_INVOKABLE QString localPath(const QUrl &url) const { return url.toLocalFile(); }
     Q_INVOKABLE QString readText(const QUrl &url) const;
     Q_INVOKABLE bool writeText(const QUrl &url, const QString &text) const;
+
+    //鼠标的屏幕坐标, 拖动和缩放无边框窗口用
+    Q_INVOKABLE QPoint cursorPos() const;
 
     Q_INVOKABLE QString randomSalt() const;
     Q_INVOKABLE QString hashPassword(const QString &password, const QString &salt) const;

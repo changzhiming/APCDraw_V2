@@ -18,8 +18,9 @@ Rectangle {
         width: parent.width
         height: 34
         color: Theme.header
-        border.color: Theme.border
-        Icon { id: image; x: 10; anchors.verticalCenter: parent.verticalCenter; symbol: panel.iconName; color: Theme.accent; size: 16 }
+        Rectangle { width: 3; height: parent.height; color: Theme.accent }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
+        Icon { id: image; x: 11; anchors.verticalCenter: parent.verticalCenter; symbol: panel.iconName; color: Theme.accent; size: 15 }
         Label { anchors.left: image.right; anchors.leftMargin: 8; anchors.verticalCenter: parent.verticalCenter; text: panel.title; font.bold: true }
         Row { id: toolRow; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; anchors.rightMargin: 3 }
     }

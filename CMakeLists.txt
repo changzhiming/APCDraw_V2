@@ -92,7 +92,7 @@ add_library(apccore STATIC
     src/app/system.cpp
     src/app/system.h
 )
-target_link_libraries(apccore PUBLIC Qt5::Core Qt5::Qml Qt5::Sql)
+target_link_libraries(apccore PUBLIC Qt5::Core Qt5::Gui Qt5::Qml Qt5::Sql)
 
 set(RESOURCES qml/shared.qrc resources/resources.qrc)
 if(WIN32)

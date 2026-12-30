@@ -6,8 +6,9 @@ ToolButton {
     id: root
     property string tip
     property string iconName
-    property color tint: Theme.icon
-    readonly property color foreground: !enabled ? Theme.off : checked ? Theme.accent : tint
+    property bool dark: false        //运行态深色顶栏
+    property color tint: dark ? Theme.runBarText : Theme.icon
+    readonly property color foreground: !enabled ? (dark ? Theme.runBarHover : Theme.off) : checked ? (dark ? Theme.runBarAccent : Theme.accent) : tint
 
     implicitHeight: 32
     implicitWidth: Math.max(32, contentItem.implicitWidth + 14)
@@ -20,8 +21,10 @@ ToolButton {
     palette.buttonText: foreground
     display: text === '' ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
     background: Rectangle {
-        color: root.checked ? Theme.selected : root.down ? Theme.selected : root.hovered ? Theme.hover : 'transparent'
-        border.color: root.checked ? Theme.accent : 'transparent'
+        color: root.dark ? (root.down || root.hovered || root.checked ? Theme.runBarHover : 'transparent')
+              : root.checked || root.down ? Theme.selected : root.hovered ? Theme.hover : 'transparent'
+        border.color: root.dark ? (root.checked ? Theme.runBarAccent : 'transparent')
+                     : root.checked ? Theme.accent : root.hovered ? Theme.border : 'transparent'
         radius: Theme.radius
     }
     ToolTip.visible: hovered && tip !== ''

@@ -30,19 +30,24 @@ Rectangle {
             scale: root.zoom
             transformOrigin: Item.TopLeft
 
-            //页面阴影
-            Repeater {
-                model: 4
-                Rectangle {
-                    z: -1
-                    x: -index; y: 2 - index
-                    width: (editor.current ? editor.current.width : 0) + 2 * index
-                    height: (editor.current ? editor.current.height : 0) + 2 * index
-                    radius: index + 2
-                    visible: !!editor.current
-                    color: '#0f172a'
-                    opacity: 0.05
-                }
+            //工程图纸硬边框和微投影
+            Rectangle {
+                z: -1
+                x: 3; y: 3
+                width: editor.current ? editor.current.width : 0
+                height: editor.current ? editor.current.height : 0
+                visible: !!editor.current
+                color: '#7c8899'
+                opacity: 0.28
+            }
+            Rectangle {
+                z: -1
+                x: -1; y: -1
+                width: (editor.current ? editor.current.width : 0) + 2
+                height: (editor.current ? editor.current.height : 0) + 2
+                visible: !!editor.current
+                color: 'transparent'
+                border.color: Theme.borderStrong
             }
 
             Rectangle {

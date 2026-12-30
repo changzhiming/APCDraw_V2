@@ -8,6 +8,7 @@
         <file>editor/Main.qml</file>
         <file>editor/PropertyPanel.qml</file>
         <file>editor/Sidebar.qml</file>
+        <file>editor/SideTabs.qml</file>
         <file>editor/SnapshotDialog.qml</file>
         <file>editor/TableEditor.qml</file>
     </qresource>

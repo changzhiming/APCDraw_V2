@@ -302,7 +302,7 @@ AppDialog {
                     readonly property bool selected: root.selection.indexOf(modelData) >= 0
                     width: center.width
                     height: 30
-                    color: selected ? Theme.selected : rowMouse.containsMouse ? Theme.hover : index % 2 ? '#fafbfc' : Theme.panel
+                    color: selected ? Theme.selected : rowMouse.containsMouse ? Theme.hover : index % 2 ? '#f6f8fa' : Theme.field
                     MouseArea { id: rowMouse; anchors.fill: parent; hoverEnabled: true; onClicked: root.click(entry.rowIndex, mouse.modifiers) }
                     Row {
                         Repeater {
@@ -320,7 +320,7 @@ AppDialog {
                             }
                         }
                     }
-                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: '#eef1f5' }
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: '#e2e7ee' }
                 }
             }
             Column {

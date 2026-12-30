@@ -130,34 +130,44 @@ AppWindow {
     }
 
     header: Rectangle {
-        implicitHeight: 50
-        color: Theme.panel
-        Rectangle { width: parent.width; height: 2; anchors.bottom: parent.bottom; color: Theme.accent }
+        implicitHeight: 48
+        color: Theme.runBar
+        Rectangle { width: parent.width; height: 2; anchors.bottom: parent.bottom; color: Theme.runBarAccent }
+        //这一栏同时是窗口标题栏
+        WindowDrag { anchors.fill: parent; window: self }
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 14
-            anchors.rightMargin: 10
             spacing: 12
-            Icon { symbol: 'project'; size: 22; color: Theme.accent }
-            Label { text: window.projectName; font.pixelSize: 18; font.bold: true }
+            Icon { symbol: 'project'; size: 20; color: Theme.runBarAccent }
+            Label { text: window.projectName; color: Theme.runBarText; font.pixelSize: 17; font.bold: true }
             Item { Layout.fillWidth: true }
             Repeater {
                 model: Rt.devices
-                Row {
-                    spacing: 6
-                    Icon { anchors.verticalCenter: parent.verticalCenter; symbol: 'device'; color: Theme.dim }
-                    Led {
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: modelData.state === '在线' ? Theme.ok : modelData.state === '异常' ? Theme.warn : Theme.fault
+                Rectangle {
+                    implicitHeight: 26
+                    implicitWidth: devRow.implicitWidth + 16
+                    radius: Theme.radius
+                    color: Theme.runBarHover
+                    border.color: '#3f5466'
+                    Row {
+                        id: devRow
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Led {
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: modelData.state === '在线' ? Theme.ok : modelData.state === '异常' ? Theme.warn : Theme.fault
+                        }
+                        Label { anchors.verticalCenter: parent.verticalCenter; text: modelData.name + ' · ' + modelData.state; color: Theme.runBarText; font.pixelSize: Theme.smallSize }
                     }
-                    Label { anchors.verticalCenter: parent.verticalCenter; text: modelData.name + ' ' + modelData.state }
                 }
             }
             ToolBtn {
                 iconName: 'bell'
                 text: Rt.unacked > 0 ? String(Rt.unacked) : ''
                 tip: '报警'
-                tint: Rt.unacked > 0 ? Theme.fault : Theme.icon
+                dark: true
+                tint: Rt.unacked > 0 ? '#ff6b5e' : Theme.runBarText
                 onClicked: alarmDialog.open()
                 SequentialAnimation on opacity {
                     running: Rt.unacked > 0
@@ -167,9 +177,10 @@ AppWindow {
                     NumberAnimation { to: 1; duration: 500 }
                 }
             }
-            ToolBtn { iconName: 'log'; tip: '日志'; visible: Rt.level >= 2; onClicked: logDialog.open() }
-            ToolBtn { iconName: 'monitor'; tip: '变量监视'; visible: debugMode; onClicked: monitor.open() }
+            ToolBtn { dark: true; iconName: 'log'; tip: '日志'; visible: Rt.level >= 2; onClicked: logDialog.open() }
+            ToolBtn { dark: true; iconName: 'monitor'; tip: '变量监视'; visible: debugMode; onClicked: monitor.open() }
             ToolBtn {
+                dark: true
                 visible: Rt.hasUsers
                 iconName: Rt.userName === '' ? 'login' : 'logout'
                 text: Rt.userName === '' ? '登录' : Rt.userName + ' · ' + window.roleNames[Rt.level]
@@ -179,13 +190,14 @@ AppWindow {
             Label {
                 id: clock
                 font.family: Theme.mono
-                font.pixelSize: 15
-                color: Theme.dim
+                font.pixelSize: 14
+                color: Theme.runBarDim
                 Timer {
                     interval: 1000; running: true; repeat: true; triggeredOnStart: true
                     onTriggered: clock.text = Qt.formatDateTime(new Date(), 'yyyy-MM-dd hh:mm:ss')
                 }
             }
+            WindowButtons { Layout.fillHeight: true; Layout.bottomMargin: 2; window: self; dark: true }
         }
     }
 
@@ -214,9 +226,9 @@ AppWindow {
         Rectangle {
             id: nav
             width: parent.width
-            implicitHeight: 44
-            color: Theme.panel
-            border.color: Theme.border
+            implicitHeight: 42
+            color: Theme.chrome
+            Rectangle { width: parent.width; height: 1; color: Theme.borderStrong }
             ListView {
                 anchors.fill: parent
                 anchors.margins: 5

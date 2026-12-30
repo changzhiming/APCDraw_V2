@@ -77,7 +77,9 @@ Item {
                 anchors.topMargin: 4
                 anchors.bottomMargin: 2
                 radius: Theme.radius
-                color: hover.hovered ? Theme.selected : Theme.header
+                color: hover.hovered ? Theme.hover : Theme.header
+                border.color: Theme.border
+                Rectangle { width: 2; height: parent.height; color: Theme.accent }
             }
             HoverHandler { id: hover }
             MouseArea { anchors.fill: parent; onClicked: form.toggleSection(line.field.label) }

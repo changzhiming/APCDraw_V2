@@ -1,5 +1,6 @@
 #include "system.h"
 #include <QCoreApplication>
+#include <QCursor>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
@@ -53,6 +54,11 @@ QStringList System::imageFiles(const QUrl &folder) const
         result.append(QUrl::fromLocalFile(it.next()).toString());
     result.sort();
     return result;
+}
+
+QPoint System::cursorPos() const
+{
+    return QCursor::pos();
 }
 
 QString System::readText(const QUrl &url) const

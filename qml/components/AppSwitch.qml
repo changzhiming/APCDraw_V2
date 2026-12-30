@@ -11,14 +11,14 @@ Switch {
         y: (root.height - height) / 2
         width: 34
         height: 18
-        radius: 9
+        radius: 2
         color: root.checked ? Theme.accent : Theme.off
         Rectangle {
             x: root.checked ? 18 : 2
             y: 2
             width: 14
             height: 14
-            radius: 7
+            radius: 1
             color: '#ffffff'
             Behavior on x { NumberAnimation { duration: 100 } }
         }

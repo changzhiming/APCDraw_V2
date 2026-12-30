@@ -68,6 +68,16 @@ private:
         QTest::mouseMove(window, to);
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to, 50);
     }
+    //拖动无边框窗口: 程序按屏幕鼠标位置计算, 模拟事件不移动指针, 需要一起移动
+    static void dragFrame(QQuickWindow *window, const QPoint &from, const QPoint &offset)
+    {
+        const QPoint start = window->mapToGlobal(from);
+        QCursor::setPos(start);
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from, 600);
+        QCursor::setPos(start + offset);
+        QTest::mouseMove(window, window->mapFromGlobal(start + offset));
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, window->mapFromGlobal(start + offset), 50);
+    }
     static void shot(QQuickWindow *window, const QString &name)
     {
         const QString dir = qEnvironmentVariable("APC_SHOTS");
@@ -129,6 +139,7 @@ private slots:
         QQuickWindow *window = load(engine, "qrc:/editor/Main.qml");
         QVERIFY(window);
         window->resize(1440, 900);
+        window->setProperty("rightTab", "properties");
         QObject *editor = object(window, "editor");
         call(window, "createPath", m_project);
         call(editor, "addPage", false);
@@ -444,6 +455,7 @@ private slots:
             QQuickWindow *window = load(engine, "qrc:/editor/Main.qml");
             QVERIFY(window);
             window->resize(1440, 900);
+            window->setProperty("rightTab", "properties");
             call(window, "createPath", project);
             QObject *editor = object(window, "editor");
             call(editor, "addPage", false);
@@ -550,6 +562,55 @@ private slots:
                                                        {"binding", QVariantMap{{"tag", "值1"}}}});
                 QCOMPARE(list(editor, "selection").size(), 1);
             }
+            //边缘标签: 点击展开, 再点收起
+            QQuickItem *canvas = item(window->property("canvas"));
+            const qreal wide = canvas->width();
+            const auto clickTab = [&](const QString &key) {
+                QList<QQuickItem *> items{window->contentItem()};
+                QQuickItem *tab = nullptr;
+                while (!tab && !items.isEmpty()) {
+                    QQuickItem *next = items.takeFirst();
+                    if (next->objectName() == "tab-" + key)
+                        tab = next;
+                    items += next->childItems();
+                }
+                QVERIFY(tab);
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                                  tab->mapToScene(QPointF(tab->width() / 2, tab->height() / 2)).toPoint());
+            };
+            shot(window, "tabs-closed");
+
+            //无边框窗口: 拖动标题栏移动, 拖动右下角缩放, 最大化按钮
+            QVERIFY(window->flags() & Qt::FramelessWindowHint);
+            const QPoint position = window->position();
+            const QSize size = window->size();
+            dragFrame(window, QPoint(700, 18), QPoint(40, 30));
+            QTRY_COMPARE(window->position(), position + QPoint(40, 30));
+            window->setPosition(position);
+            dragFrame(window, QPoint(size.width() - 3, size.height() - 3), QPoint(-40, -20));
+            QTRY_COMPARE(window->size(), size - QSize(40, 20));
+            window->resize(size);
+            QTest::qWait(100);
+            QTest::keyClick(window, Qt::Key_F, Qt::AltModifier);
+            QTest::qWait(200);
+            shot(window, "menu");
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTest::qWait(200);
+            clickTab("library");
+            QTRY_COMPARE(canvas->width(), wide - 250);
+            shot(window, "tabs-library");
+            clickTab("properties");
+            QTRY_COMPARE(canvas->width(), wide - 250 - 320);
+            clickTab("tags");
+            QCOMPARE(window->property("leftTab").toString(), QString("tags"));
+            QObject *sidebar = window->findChild<QObject *>("sidebar");
+            call(sidebar, "bindTag", "手动1");
+            QCOMPARE(item(list(editor, "selection").first())->property("binding").value<QJSValue>().property("tag").toString(),
+                     QString("手动1"));
+            shot(window, "tabs-tags");
+            call(sidebar, "bindTag", "值1");
+            clickTab("tags");
+            QCOMPARE(window->property("leftTab").toString(), QString());
             shot(window, "widgets");
 
             //属性面板修改状态规则和绑定

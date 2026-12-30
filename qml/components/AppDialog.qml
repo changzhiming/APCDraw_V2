@@ -13,7 +13,7 @@ Dialog {
     header: Rectangle {
         implicitHeight: 42
         color: Theme.header
-        radius: 6
+        Rectangle { width: parent.width; height: 2; color: Theme.accent }
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
         Icon { id: image; x: 14; anchors.verticalCenter: parent.verticalCenter; symbol: dialog.iconName; color: Theme.accent }
         Label {
@@ -25,5 +25,5 @@ Dialog {
             font.pixelSize: 15
         }
     }
-    background: Rectangle { color: Theme.panel; border.color: Theme.border; radius: 6 }
+    background: Rectangle { color: Theme.panel; border.color: Theme.borderStrong; radius: Theme.radius }
 }

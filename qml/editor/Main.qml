@@ -13,6 +13,8 @@ AppWindow {
 
     property var recent: []
     property var pendingAction: null
+    property string leftTab         //展开的面板, 空串为收起
+    property string rightTab
     readonly property alias editor: editor
     readonly property alias canvas: canvas
     readonly property alias tableEditor: tableEditor
@@ -25,6 +27,7 @@ AppWindow {
     width: 1440
     height: 900
     title: '组态编辑 - ' + (Project.isOpen ? Project.path + (editor.modified ? ' *' : '') : '未打开工程')
+    minimumWidth: 900
 
     //---- 工程操作 ----
     function commit() { editor.forceActiveFocus() }
@@ -181,73 +184,97 @@ AppWindow {
     Shortcut { sequence: 'Up'; onActivated: editor.nudge(0, -1) }
     Shortcut { sequence: 'Down'; onActivated: editor.nudge(0, 1) }
 
-    menuBar: MenuBar {
-        background: Rectangle { color: Theme.panel }
-        Menu {
-            title: '文件(&F)'
-            MenuItem { action: newAction }
-            MenuItem { action: openAction }
+    //自定义标题栏: 图标, 菜单, 工程路径, 窗口按钮
+    menuBar: Rectangle {
+        implicitHeight: 34
+        color: Theme.chrome
+        Rectangle { width: parent.width; height: 2; color: Theme.accent }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
+        WindowDrag { anchors.fill: parent; window: self }
+        Icon { id: logo; x: 10; anchors.verticalCenter: parent.verticalCenter; symbol: 'project'; color: Theme.accent }
+        MenuBar {
+            id: menus
+            anchors.left: logo.right
+            anchors.leftMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            padding: 0
+            background: null
             Menu {
-                id: recentMenu
-                title: '最近工程'
-                Instantiator {
-                    model: window.recent
-                    delegate: MenuItem { icon.source: 'qrc:/icons/project.svg'; text: modelData; onTriggered: window.guard(function() { window.openPath(modelData) }) }
-                    onObjectAdded: recentMenu.insertItem(index, object)
-                    onObjectRemoved: recentMenu.removeItem(object)
+                title: '文件(&F)'
+                MenuItem { action: newAction }
+                MenuItem { action: openAction }
+                Menu {
+                    id: recentMenu
+                    title: '最近工程'
+                    Instantiator {
+                        model: window.recent
+                        delegate: MenuItem { icon.source: 'qrc:/icons/project.svg'; text: modelData; onTriggered: window.guard(function() { window.openPath(modelData) }) }
+                        onObjectAdded: recentMenu.insertItem(index, object)
+                        onObjectRemoved: recentMenu.removeItem(object)
+                    }
                 }
+                MenuItem { action: saveAction }
+                MenuItem { action: saveAsAction }
+                MenuItem { action: restoreAction }
+                MenuSeparator {}
+                MenuItem { action: runAction }
+                MenuSeparator {}
+                MenuItem { action: exitAction }
             }
-            MenuItem { action: saveAction }
-            MenuItem { action: saveAsAction }
-            MenuItem { action: restoreAction }
-            MenuSeparator {}
-            MenuItem { action: runAction }
-            MenuSeparator {}
-            MenuItem { action: exitAction }
+            Menu {
+                title: '编辑(&E)'
+                MenuItem { action: undoAction }
+                MenuItem { action: redoAction }
+                MenuSeparator {}
+                MenuItem { action: copyAction }
+                MenuItem { action: pasteAction }
+                MenuItem { action: deleteAction }
+                MenuSeparator {}
+                MenuItem { action: leftAction }
+                MenuItem { action: rightAction }
+                MenuItem { action: topAction }
+                MenuItem { action: bottomAction }
+                MenuItem { action: horizontalAction }
+                MenuItem { action: verticalAction }
+            }
+            Menu {
+                title: '画面(&P)'
+                MenuItem { action: newPageAction }
+                MenuSeparator {}
+                MenuItem { action: frontAction }
+                MenuItem { action: backAction }
+                MenuItem { action: snapAction }
+                MenuSeparator {}
+                MenuItem { action: zoomInAction }
+                MenuItem { action: zoomOutAction }
+                MenuItem { action: zoomResetAction }
+            }
+            Menu {
+                title: '数据(&T)'
+                MenuItem { action: deviceAction }
+                MenuItem { action: tagAction }
+                MenuItem { action: alarmAction }
+                MenuItem { action: userAction }
+                MenuSeparator {}
+                MenuItem { action: libraryAction }
+            }
         }
-        Menu {
-            title: '编辑(&E)'
-            MenuItem { action: undoAction }
-            MenuItem { action: redoAction }
-            MenuSeparator {}
-            MenuItem { action: copyAction }
-            MenuItem { action: pasteAction }
-            MenuItem { action: deleteAction }
-            MenuSeparator {}
-            MenuItem { action: leftAction }
-            MenuItem { action: rightAction }
-            MenuItem { action: topAction }
-            MenuItem { action: bottomAction }
-            MenuItem { action: horizontalAction }
-            MenuItem { action: verticalAction }
+        Label {
+            anchors.left: menus.right
+            anchors.right: windowButtons.left
+            anchors.margins: 12
+            anchors.verticalCenter: parent.verticalCenter
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideMiddle
+            text: window.title
+            color: Theme.dim
         }
-        Menu {
-            title: '画面(&P)'
-            MenuItem { action: newPageAction }
-            MenuSeparator {}
-            MenuItem { action: frontAction }
-            MenuItem { action: backAction }
-            MenuItem { action: snapAction }
-            MenuSeparator {}
-            MenuItem { action: zoomInAction }
-            MenuItem { action: zoomOutAction }
-            MenuItem { action: zoomResetAction }
-        }
-        Menu {
-            title: '数据(&T)'
-            MenuItem { action: deviceAction }
-            MenuItem { action: tagAction }
-            MenuItem { action: alarmAction }
-            MenuItem { action: userAction }
-            MenuSeparator {}
-            MenuItem { action: libraryAction }
-        }
+        WindowButtons { id: windowButtons; anchors.right: parent.right; y: 2; height: parent.height - 3; window: self }
     }
 
     header: Rectangle {
-        implicitHeight: 42
+        implicitHeight: 40
         color: Theme.panel
-        Rectangle { width: parent.width; height: 1; color: Theme.border }
         Rectangle { width: parent.width; height: 1; anchors.bottom: parent.bottom; color: Theme.border }
         Row {
             anchors.verticalCenter: parent.verticalCenter
@@ -286,64 +313,93 @@ AppWindow {
     }
 
     footer: Rectangle {
-        implicitHeight: 28
-        color: Theme.header
+        implicitHeight: 26
+        color: Theme.chrome
         Rectangle { width: parent.width; height: 1; color: Theme.border }
         Row {
             anchors.verticalCenter: parent.verticalCenter
             x: 10
-            spacing: 24
+            spacing: 12
             Row {
                 spacing: 6
                 Led { anchors.verticalCenter: parent.verticalCenter; color: !Project.isOpen ? Theme.off : editor.modified ? Theme.warn : Theme.ok }
-                Label { text: !Project.isOpen ? '无工程' : editor.modified ? '未保存' : '已保存' }
+                Label { text: !Project.isOpen ? '无工程' : editor.modified ? '未保存' : '已保存'; font.pixelSize: Theme.smallSize }
             }
+            Rectangle { width: 1; height: 14; anchors.verticalCenter: parent.verticalCenter; color: Theme.borderStrong }
             Row {
-                spacing: 6
-                Icon { anchors.verticalCenter: parent.verticalCenter; size: 14; symbol: editor.tool ? Registry.icons[editor.tool] : 'pointer' }
-                Label { text: editor.tool || '选择' }
+                spacing: 5
+                Icon { anchors.verticalCenter: parent.verticalCenter; size: 13; symbol: editor.tool ? Registry.icons[editor.tool] : 'pointer' }
+                Label { text: editor.tool || '选择'; font.pixelSize: Theme.smallSize }
             }
+            Rectangle { width: 1; height: 14; anchors.verticalCenter: parent.verticalCenter; color: Theme.borderStrong }
             Row {
-                spacing: 6
-                Icon { anchors.verticalCenter: parent.verticalCenter; size: 14; symbol: 'zoom-in' }
-                Label { text: Math.round(canvas.zoom * 100) + '%' }
+                spacing: 5
+                Icon { anchors.verticalCenter: parent.verticalCenter; size: 13; symbol: 'zoom-in' }
+                Label { text: Math.round(canvas.zoom * 100) + '%'; font.family: Theme.mono; font.pixelSize: Theme.smallSize }
             }
-            Label { anchors.verticalCenter: parent.verticalCenter; text: '已选 ' + editor.selection.length; color: Theme.dim }
+            Rectangle { width: 1; height: 14; anchors.verticalCenter: parent.verticalCenter; color: Theme.borderStrong }
+            Label { anchors.verticalCenter: parent.verticalCenter; text: '已选 ' + editor.selection.length; color: Theme.dim; font.pixelSize: Theme.smallSize }
             Label {
                 anchors.verticalCenter: parent.verticalCenter
                 readonly property var one: editor.selection.length === 1 && editor.revision >= 0 ? editor.selection[0] : null
                 text: one ? 'X ' + Math.round(one.x) + '  Y ' + Math.round(one.y) + '  W ' + Math.round(one.width) + '  H ' + Math.round(one.height) : ''
                 font.family: Theme.mono
+                font.pixelSize: Theme.smallSize
                 color: Theme.accent
             }
         }
     }
 
+    SideTabs {
+        id: leftTabs
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        current: window.leftTab
+        tabs: [{key: 'windows', title: '窗口', icon: 'window'}, {key: 'devices', title: '设备', icon: 'device'},
+               {key: 'tags', title: '变量', icon: 'tag'}, {key: 'library', title: '控件', icon: 't-rect'}]
+        onPicked: { window.commit(); window.leftTab = key }
+    }
+    SideTabs {
+        id: rightTabs
+        onRight: true
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        current: window.rightTab
+        tabs: [{key: 'properties', title: '属性', icon: 'edit'}]
+        onPicked: { window.commit(); window.rightTab = key }     //先提交正在编辑的属性
+    }
     Sidebar {
         id: sidebar
         objectName: 'sidebar'
         editor: editor
+        tab: window.leftTab
+        visible: tab !== ''
         width: 250
+        anchors.left: leftTabs.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         onEditDevice: deviceDialog.edit(name)
         onDeleteDevice: window.removeDevice(name)
+        onEditTags: window.editTags()
     }
     PropertyPanel {
         id: properties
         objectName: 'properties'
         picker: imageLibrary
         editor: editor
+        visible: window.rightTab === 'properties'
         width: 320
-        anchors.right: parent.right
+        anchors.right: rightTabs.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
     }
     EditorCanvas {
         id: canvas
         editor: editor
-        anchors.left: sidebar.right
-        anchors.right: properties.left
+        anchors.left: sidebar.visible ? sidebar.right : leftTabs.right
+        anchors.right: properties.visible ? properties.left : rightTabs.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
     }

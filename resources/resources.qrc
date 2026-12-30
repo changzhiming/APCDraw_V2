@@ -1,6 +1,9 @@
 <RCC>
     <qresource prefix="/">
         <file>icons/add.svg</file>
+        <file>icons/win-min.svg</file>
+        <file>icons/win-max.svg</file>
+        <file>icons/win-restore.svg</file>
         <file>icons/t-slider.svg</file>
         <file>icons/t-select.svg</file>
         <file>icons/t-clock.svg</file>

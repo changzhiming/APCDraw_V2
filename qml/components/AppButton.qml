@@ -20,8 +20,8 @@ Button {
     palette.buttonText: foreground
     background: Rectangle {
         radius: Theme.radius
-        color: root.primary ? (root.down ? Qt.darker(Theme.accent, 1.2) : root.hovered ? Qt.lighter(Theme.accent, 1.12) : Theme.accent)
-                            : root.down ? Theme.selected : root.hovered ? Theme.hover : Theme.panel
-        border.color: root.primary ? Theme.accent : root.activeFocus ? Theme.accent : Theme.border
+        color: root.primary ? (root.down ? Qt.darker(Theme.accent, 1.2) : root.hovered ? Qt.lighter(Theme.accent, 1.1) : Theme.accent)
+                            : root.down ? Theme.selected : root.hovered ? Theme.hover : Theme.field
+        border.color: root.primary ? Qt.darker(Theme.accent, 1.25) : root.activeFocus || root.hovered ? Theme.borderStrong : Theme.border
     }
 }

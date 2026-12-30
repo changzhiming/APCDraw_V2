@@ -22,6 +22,9 @@
         <file>components/ListRow.qml</file>
         <file>components/Panel.qml</file>
         <file>components/ToolBtn.qml</file>
+        <file>components/WindowButtons.qml</file>
+        <file>components/WindowDrag.qml</file>
+        <file>components/WindowResize.qml</file>
         <file>page/ControlItem.qml</file>
         <file>page/DataBinding.qml</file>
         <file>page/PageView.qml</file>
