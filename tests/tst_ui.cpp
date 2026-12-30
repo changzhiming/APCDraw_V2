@@ -612,6 +612,11 @@ private slots:
             clickTab("tags");
             QCOMPARE(window->property("leftTab").toString(), QString());
             shot(window, "widgets");
+            for (double zoom : {1.331, 2.1436, 0.5}) {      //滚轮缩放后的网格
+                call(canvas, "setZoom", zoom);
+                shot(window, "zoom-" + QString::number(qRound(zoom * 100)));
+            }
+            call(canvas, "setZoom", 1.0);
 
             //属性面板修改状态规则和绑定
             const auto select = [&](const QString &type) {

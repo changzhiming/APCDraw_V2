@@ -27,6 +27,7 @@
         <file>components/WindowResize.qml</file>
         <file>page/ControlItem.qml</file>
         <file>page/DataBinding.qml</file>
+        <file>page/EditGrid.qml</file>
         <file>page/PageView.qml</file>
         <file>page/visuals/AlarmListVisual.qml</file>
         <file>page/visuals/ButtonVisual.qml</file>

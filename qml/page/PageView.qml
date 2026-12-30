@@ -86,6 +86,11 @@ Rectangle {
         anchors.fill: parent
         source: Store.imageUrl(page.backgroundImage)
     }
+    EditGrid {
+        anchors.fill: parent
+        visible: page.editor !== null && page.editor.snap > 0
+        zoom: page.parent ? page.parent.scale : 1
+    }
     //空白处: 框选和绘制控件
     MouseArea {
         anchors.fill: parent
