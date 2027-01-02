@@ -1,13 +1,12 @@
-import QtQuick 2.14
-import QtQuick.Controls 2.14
-import QtQuick.Window 2.14
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Window
 import "../shared"
 
 //最小化, 最大化, 关闭
 Row {
     id: root
     property var window
-    property bool dark: false
     readonly property bool maximized: window.visibility === Window.Maximized
 
     Repeater {
@@ -24,10 +23,10 @@ Row {
             icon.source: 'qrc:/icons/' + modelData.icon + '.svg'
             icon.width: 18
             icon.height: 18
-            icon.color: closing && hovered ? '#ffffff' : root.dark ? Theme.runBarText : Theme.icon
+            icon.color: closing && hovered ? '#ffffff' : Theme.icon
             background: Rectangle {
                 color: button.closing && button.hovered ? Theme.fault
-                     : button.hovered ? (root.dark ? Theme.runBarHover : Theme.selected) : 'transparent'
+                     : button.hovered ? Theme.selected : 'transparent'
             }
             onClicked: {
                 if(closing) root.window.close()

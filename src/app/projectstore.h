@@ -33,6 +33,8 @@ public:
     //图片存入工程, 返回 "asset:名称"
     Q_INVOKABLE QString importImage(const QUrl &source);
     Q_INVOKABLE QUrl imageUrl(const QString &source) const;
+    QByteArray assetData(const QString &name) const { return m_db.asset(name); }
+    void setUseImageProvider(bool enable) { m_useProvider = enable; }
 
 signals:
     void pathChanged();
@@ -43,6 +45,8 @@ private:
     ProjectDb m_db;
     QString m_error;
     mutable QHash<QString, QUrl> m_images;
+    quint64 m_generation = 0;
+    bool m_useProvider = false;
 };
 
 #endif // PROJECTSTORE_H

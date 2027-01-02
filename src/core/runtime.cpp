@@ -16,8 +16,12 @@ QVariant TagItem::value() const
 
 QString TagItem::quality() const
 {
-    static const char *const names[] = {"正常", "等待数据", "通讯中断", "地址错误", "设备异常", "数据过期", "配置错误"};
-    return QString::fromUtf8(names[qBound(0, m_runtime->state(m_name).quality, 6)]);
+    static const QString names[] = {
+        QStringLiteral("正常"), QStringLiteral("等待数据"), QStringLiteral("通讯中断"),
+        QStringLiteral("地址错误"), QStringLiteral("设备异常"), QStringLiteral("数据过期"),
+        QStringLiteral("配置错误"), QStringLiteral("计算错误")
+    };
+    return names[qBound(0, m_runtime->state(m_name).quality, 7)];
 }
 
 QVariant TagItem::time() const
@@ -26,13 +30,33 @@ QVariant TagItem::time() const
     return time ? QVariant(QDateTime::fromMSecsSinceEpoch(time)) : QVariant();
 }
 
+bool TagItem::watched() const
+{
+    return receivers(SIGNAL(valueChanged())) > 0 || receivers(SIGNAL(timeChanged())) > 0;
+}
+
+void TagItem::connectNotify(const QMetaMethod &signal)
+{
+    QObject::connectNotify(signal);
+    static const QMetaMethod valueSig = QMetaMethod::fromSignal(&TagItem::valueChanged);
+    static const QMetaMethod timeSig = QMetaMethod::fromSignal(&TagItem::timeChanged);
+    if (signal == valueSig || signal == timeSig) {
+        const TagState now = m_runtime->state(m_name);
+        if (now.quality != m_last.quality || now.value != m_last.value || now.time != m_last.time)
+            m_changed = true;
+        m_runtime->setWatched(this, true);
+    }
+}
+
 void TagItem::refresh()
 {
     const TagState last = m_last;
+    const bool changed = m_changed;
+    m_changed = false;
     m_last = m_runtime->state(m_name);
-    if (m_last.quality != last.quality || m_last.value != last.value)
+    if (changed || m_last.quality != last.quality || m_last.value != last.value)
         emit valueChanged();
-    if (m_last.time != last.time)
+    if (changed || m_last.time != last.time)
         emit timeChanged();
 }
 
@@ -42,10 +66,13 @@ Runtime::Runtime(QObject *parent) : QObject(parent)
     m_thread.setObjectName("engine");
     m_refresh.setInterval(100);
     connect(&m_refresh, &QTimer::timeout, this, [this]() {
-        //隐藏的窗口不绑定变量, 因此不会刷新
-        for (TagItem *item : qAsConst(m_items)) {
+        //只遍历曾被界面绑定的变量, 已解绑的惰性清理
+        const QList<TagItem *> list = m_watched.values();
+        for (TagItem *item : list) {
             if (item->watched())
                 item->refresh();
+            else
+                m_watched.remove(item);
         }
     });
     connect(&m_users, &Users::changed, this, &Runtime::userChanged);
@@ -133,6 +160,13 @@ void Runtime::stop()
     m_context = nullptr;
 }
 
+void Runtime::setRefreshInterval(int ms)
+{
+    ms = qBound(50, ms, 60000);
+    if (ms != m_refresh.interval())
+        m_refresh.setInterval(ms);
+}
+
 TagItem *Runtime::tag(const QString &name)
 {
     const auto it = m_items.constFind(name);
@@ -144,12 +178,23 @@ TagItem *Runtime::tag(const QString &name)
     return m_items.insert(name, new TagItem(name, def->unit, this)).value();
 }
 
+void Runtime::setWatched(TagItem *item, bool watched)
+{
+    if (watched)
+        m_watched.insert(item);
+    else
+        m_watched.remove(item);
+}
+
 int Runtime::watchedCount() const
 {
-    int count = 0;
-    for (const TagItem *item : m_items)
-        count += item->watched();
-    return count;
+    for (auto it = m_watched.begin(); it != m_watched.end(); ) {
+        if ((*it)->watched())
+            ++it;
+        else
+            it = m_watched.erase(it);
+    }
+    return m_watched.size();
 }
 
 QString Runtime::statistics()

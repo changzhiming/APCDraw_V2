@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 
 //流动管道和传送带: 值不为 0 时运动, 负值反向
 CanvasVisual {
@@ -10,9 +10,9 @@ CanvasVisual {
 
     NumberAnimation on angle {
         from: 0; to: 1; duration: 700; loops: Animation.Infinite
-        running: control.runMode && control.visible && root.moving
+        running: control.live && control.visible && root.moving
     }
-    onMovingChanged: requestPaint()
+    onMovingChanged: schedulePaint()
     function draw(c, w, h) {
         var color = control.bad ? '#d97706' : !moving ? control.offColor.toString()
             : control.ruleColor !== '' ? control.ruleColor : control.fillColor.toString()

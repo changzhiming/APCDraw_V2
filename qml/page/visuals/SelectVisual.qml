@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 import "../../shared/Script.js" as GB
 import "../../shared/Rules.js" as Rules
 import "../../components"

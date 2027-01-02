@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 import "../../shared"
 
 //按变量值显示文字和底色, 例如 停止/运行/故障
@@ -12,7 +12,7 @@ Rectangle {
     Text {
         anchors.fill: parent
         anchors.margins: 2
-        text: control.bad ? '无效' : control.rule && control.rule.text || control.text
+        text: control.bad ? '无效' : control.caption
         color: control.color
         font.pixelSize: control.fontSize
         font.bold: control.fontBold

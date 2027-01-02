@@ -1,11 +1,11 @@
-import QtQuick 2.14
+import QtQuick
 import App.Native 1.0
 import "../shared"
 import "../shared/Script.js" as GB
 import "../shared/Registry.js" as Registry
 import "../shared/Rules.js" as Rules
 
-//所有控件共用: 属性, 保存/恢复, 脚本, 变量绑定. 外观由 visuals/*.qml 提供
+//所有控件共用: 属性, 保存/恢复, 变量绑定. 外观由 visuals/*.qml 提供
 Item {
     id: control
 
@@ -39,9 +39,6 @@ Item {
     property var rules: []           //[{when, color, text}]
     property var options: []         //下拉选择: [{when, text}]
     property string timeFormat
-    property string runJS
-    property string pressJS
-    property string returnJS
 
     //绑定值; 编辑时给固定值用于预览
     readonly property bool hasTag: runMode && !!binding.tag
@@ -58,6 +55,14 @@ Item {
     readonly property var rule: hasTag && value !== undefined ? Rules.match(rules, value) : null
     readonly property string ruleColor: rule && rule.color || ''
     readonly property bool blinking: hasTag && value !== undefined && !!binding.blinkWhen && Rules.test(binding.blinkWhen, value) === true
+    //控件上显示的文字: 状态规则的文字优先. 按钮选了显示变量时后面接数值, 没改过的默认文字不显示
+    readonly property bool ownText: !!(rule && rule.text)
+    readonly property string caption: {
+        var base = ownText ? rule.text : text
+        if(!binding.showTag) return base
+        if(base === Registry.get(type).props.text) base = ''
+        return (base === '' ? '' : base + '  ') + link.shown
+    }
     property bool blinkDim: false
     Timer { interval: 500; repeat: true; running: control.blinking; onTriggered: control.blinkDim = !control.blinkDim; onRunningChanged: control.blinkDim = false }
 
@@ -68,6 +73,9 @@ Item {
         for(var key in all) {
             if(key !== 'type' && control[key] !== undefined) control[key] = all[key]
         }
+        //旧工程的控件脚本已取消
+        binding = Object.assign({}, binding)
+        ;['changeJS', 'doubleJS', 'longPressJS'].forEach(function(key) { delete binding[key] })
     }
     function save() {
         var data = {type: type, x: x, y: y, width: width, height: height, z: z, rotation: rotation,
@@ -78,18 +86,6 @@ Item {
         })
         return data
     }
-
-    function runScript(script) {
-        if(!script) return
-        try {
-            eval(script)
-        } catch(error) {
-            console.warn(type + ' 脚本错误: ' + error)
-        }
-    }
-
-    //供脚本使用, 不弹确认框
-    function write(v) { GB.write(binding.tag, v) }
 
     //---- 操作员操作: 需要时先确认, 并显示写入结果 ----
     property string writeState      //空, 写入中, 成功, 失败
@@ -133,17 +129,21 @@ Item {
     //按钮点击
     function click() {
         var mode = binding.writeMode || '取反'
-        if(hasTag && ['取反', '加', '减'].indexOf(mode) >= 0 && value === undefined) return toggle()
+        //当前值无效时不能写入, 但不影响跳转
+        if(hasTag && ['取反', '加', '减'].indexOf(mode) >= 0 && value === undefined) {
+            toggle()
+            if(binding.targetPage) GB.openPage(binding.targetPage)
+            return
+        }
         var step = Number(binding.writeValue) || 1
         var v = !hasTag || mode === '点动' ? undefined : mode === '取反' ? (value ? 0 : 1) : mode === '置1' ? 1 : mode === '置0' ? 0
             : mode === '加' ? limit(value + step) : mode === '减' ? limit(value - step) : binding.writeValue
         function run() {
             if(v !== undefined) send(v)
-            runScript(pressJS)
             if(binding.targetPage) GB.openPage(binding.targetPage)
         }
         if(mode === '点动') run()
-        else confirmed('确认执行 "' + (text || type) + '" ?' + (v !== undefined ? '\n' + binding.tag + ' = ' + v : ''), run)
+        else confirmed('确认执行 "' + (caption || type) + '" ?' + (v !== undefined ? '\n' + binding.tag + ' = ' + v : ''), run)
     }
     //点动: 按下置1, 松开置0
     function hold(down) {
@@ -160,7 +160,6 @@ Item {
         } else {
             text = input
         }
-        runScript(returnJS)
     }
 
     Component.onCompleted: {

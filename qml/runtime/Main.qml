@@ -1,7 +1,7 @@
-import QtQuick 2.14
-import QtQuick.Controls 2.14
-import QtQuick.Layouts 1.14
-import QtQuick.Window 2.14
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Window
 import App.Native 1.0
 import "../page"
 import "../shared"
@@ -13,7 +13,6 @@ AppWindow {
 
     property var pageData: ({})         //窗口配置
     property var pages: ({})            //已创建的窗口, 第一次打开时才创建
-    property var names: []
     property var currentPage: null
     property var popupPage: null
     property var sidePage: null
@@ -40,11 +39,19 @@ AppWindow {
     }
     function hide(page) {
         if(page) { page.active = false; page.visible = false }
+        updateRefresh()
     }
     function show(page, holder) {
         page.parent = holder
         page.visible = true
         page.active = true
+        updateRefresh()
+    }
+    //同时显示多个窗口时按最快的周期刷新
+    function updateRefresh() {
+        var intervals = Object.keys(pages).map(function(name) { return pages[name] })
+            .filter(function(page) { return page.active }).map(function(page) { return page.refreshInterval })
+        if(intervals.length) Rt.refreshInterval = Math.min.apply(null, intervals)
     }
     function openPage(name, quiet) {
         var page = pageFor(name)
@@ -105,11 +112,10 @@ AppWindow {
             pageData[name] = data
             if(first === '' && data.pageInfo.windowType === '嵌入式窗口') first = name
         })
-        names = list
         if(!list.length) return
 
         startPage = first || list[0]
-        var chrome = header.implicitHeight + nav.implicitHeight + 34
+        var chrome = header.implicitHeight
         var page = pageFor(startPage)
         width = Math.max(800, Math.min(page.width, Screen.desktopAvailableWidth))
         height = Math.min(page.height + chrome, Screen.desktopAvailableHeight)
@@ -119,9 +125,9 @@ AppWindow {
 
     Connections {
         target: Rt
-        onFailed: window.showMessage(message)
-        onAlarmRaised: if(script) GB.runAutomatic(function() { window.runScript(script) })
-        onUserChanged: {
+        function onFailed(message) { window.showMessage(message) }
+        function onAlarmRaised(script) { if(script) GB.runAutomatic(function() { window.runScript(script) }) }
+        function onUserChanged() {
             popup.close()
             drawer.close()
             if(currentPage && currentPage.permission > Rt.level) { hide(currentPage); currentPage = null }
@@ -130,26 +136,26 @@ AppWindow {
     }
 
     header: Rectangle {
-        implicitHeight: 48
-        color: Theme.runBar
-        Rectangle { width: parent.width; height: 2; anchors.bottom: parent.bottom; color: Theme.runBarAccent }
+        implicitHeight: 32
+        color: Theme.field
+        Rectangle { width: parent.width; height: 1; anchors.bottom: parent.bottom; color: Theme.border }
         //这一栏同时是窗口标题栏
         WindowDrag { anchors.fill: parent; window: self }
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 14
-            spacing: 12
-            Icon { symbol: 'project'; size: 20; color: Theme.runBarAccent }
-            Label { text: window.projectName; color: Theme.runBarText; font.pixelSize: 17; font.bold: true }
+            anchors.leftMargin: 10
+            spacing: 8
+            Icon { symbol: 'project'; size: 16; color: Theme.accent }
+            Label { text: window.projectName; color: Theme.text; font.pixelSize: 14; font.bold: true }
             Item { Layout.fillWidth: true }
             Repeater {
                 model: Rt.devices
                 Rectangle {
-                    implicitHeight: 26
-                    implicitWidth: devRow.implicitWidth + 16
+                    implicitHeight: 22
+                    implicitWidth: devRow.implicitWidth + 12
                     radius: Theme.radius
-                    color: Theme.runBarHover
-                    border.color: '#3f5466'
+                    color: Theme.panel
+                    border.color: Theme.border
                     Row {
                         id: devRow
                         anchors.centerIn: parent
@@ -158,16 +164,16 @@ AppWindow {
                             anchors.verticalCenter: parent.verticalCenter
                             color: modelData.state === '在线' ? Theme.ok : modelData.state === '异常' ? Theme.warn : Theme.fault
                         }
-                        Label { anchors.verticalCenter: parent.verticalCenter; text: modelData.name + ' · ' + modelData.state; color: Theme.runBarText; font.pixelSize: Theme.smallSize }
+                        Label { anchors.verticalCenter: parent.verticalCenter; text: modelData.name + ' · ' + modelData.state; color: Theme.text; font.pixelSize: Theme.smallSize }
                     }
                 }
             }
             ToolBtn {
+                implicitHeight: 26
                 iconName: 'bell'
                 text: Rt.unacked > 0 ? String(Rt.unacked) : ''
                 tip: '报警'
-                dark: true
-                tint: Rt.unacked > 0 ? '#ff6b5e' : Theme.runBarText
+                tint: Rt.unacked > 0 ? Theme.fault : Theme.icon
                 onClicked: alarmDialog.open()
                 SequentialAnimation on opacity {
                     running: Rt.unacked > 0
@@ -177,10 +183,10 @@ AppWindow {
                     NumberAnimation { to: 1; duration: 500 }
                 }
             }
-            ToolBtn { dark: true; iconName: 'log'; tip: '日志'; visible: Rt.level >= 2; onClicked: logDialog.open() }
-            ToolBtn { dark: true; iconName: 'monitor'; tip: '变量监视'; visible: debugMode; onClicked: monitor.open() }
+            ToolBtn { implicitHeight: 26; iconName: 'log'; tip: '日志'; visible: Rt.level >= 2; onClicked: logDialog.open() }
+            ToolBtn { implicitHeight: 26; iconName: 'monitor'; tip: '变量监视'; visible: debugMode; onClicked: monitor.open() }
             ToolBtn {
-                dark: true
+                implicitHeight: 26
                 visible: Rt.hasUsers
                 iconName: Rt.userName === '' ? 'login' : 'logout'
                 text: Rt.userName === '' ? '登录' : Rt.userName + ' · ' + window.roleNames[Rt.level]
@@ -190,61 +196,14 @@ AppWindow {
             Label {
                 id: clock
                 font.family: Theme.mono
-                font.pixelSize: 14
-                color: Theme.runBarDim
+                font.pixelSize: Theme.smallSize
+                color: Theme.dim
                 Timer {
                     interval: 1000; running: true; repeat: true; triggeredOnStart: true
                     onTriggered: clock.text = Qt.formatDateTime(new Date(), 'yyyy-MM-dd hh:mm:ss')
                 }
             }
-            WindowButtons { Layout.fillHeight: true; Layout.bottomMargin: 2; window: self; dark: true }
-        }
-    }
-
-    footer: Column {
-        //最新的未确认报警
-        Rectangle {
-            readonly property var latest: Rt.alarms.filter(function(a) { return !a.acked && !a.shelved })[0]
-            width: parent.width
-            height: visible ? 28 : 0
-            visible: latest !== undefined
-            color: latest ? Theme.levelColor(latest.level) : 'transparent'
-            Row {
-                x: 10
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-                Icon { anchors.verticalCenter: parent.verticalCenter; symbol: 'bell'; color: '#ffffff'; size: 16 }
-                Label {
-                    color: '#ffffff'
-                    font.bold: true
-                    text: parent.parent.latest ? parent.parent.latest.time + '  [' + parent.parent.latest.level + '] ' + parent.parent.latest.message + (parent.parent.latest.active ? '' : ' (已恢复)') : ''
-                }
-            }
-            MouseArea { anchors.fill: parent; onClicked: alarmDialog.open() }
-        }
-        //画面导航
-        Rectangle {
-            id: nav
-            width: parent.width
-            implicitHeight: 42
-            color: Theme.chrome
-            Rectangle { width: parent.width; height: 1; color: Theme.borderStrong }
-            ListView {
-                anchors.fill: parent
-                anchors.margins: 5
-                orientation: ListView.Horizontal
-                spacing: 4
-                clip: true
-                model: window.names
-                delegate: ToolBtn {
-                    height: 34
-                    implicitWidth: Math.max(110, contentItem.implicitWidth + 24)
-                    iconName: 'window'
-                    text: modelData
-                    checked: window.currentPage !== null && window.currentPage.pageName === modelData
-                    onClicked: window.openPage(modelData)
-                }
-            }
+            WindowButtons { Layout.fillHeight: true; Layout.bottomMargin: 2; window: self }
         }
     }
 

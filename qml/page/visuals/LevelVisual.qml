@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 
 //液位计, 储罐和温度计
 CanvasVisual {

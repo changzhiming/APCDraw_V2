@@ -34,6 +34,13 @@ Storage::~Storage()
     delete m_worker;
 }
 
+QHash<QString, double> Storage::retained()
+{
+    QHash<QString, double> result;
+    QMetaObject::invokeMethod(m_worker, [this, &result]() { result = m_history->retained(); }, Qt::BlockingQueuedConnection);
+    return result;
+}
+
 void Storage::post(const std::function<void(History &)> &job)
 {
     QMetaObject::invokeMethod(m_worker, [this, job]() { job(*m_history); }, Qt::QueuedConnection);

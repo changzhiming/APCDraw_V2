@@ -1,5 +1,5 @@
-import QtQuick 2.14
-import QtQuick.Controls 2.14
+import QtQuick
+import QtQuick.Controls
 import "../../shared"
 
 //拖动后松开才写入; 数据无效时不能拖动
@@ -27,7 +27,7 @@ Slider {
     Component.onCompleted: refresh()
     Connections {
         target: slider.control
-        onWriteStateChanged: if(slider.control.writeState === '失败') slider.refresh()
+        function onWriteStateChanged() { if(slider.control.writeState === '失败') slider.refresh() }
     }
     onPressedChanged: {
         if(pressed) {

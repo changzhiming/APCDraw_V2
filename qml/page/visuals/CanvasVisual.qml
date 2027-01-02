@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 
 //图元和工业组件的绘制基类: 实现 draw(c, w, h)
 Canvas {
@@ -6,14 +6,31 @@ Canvas {
     property var control
     property bool showCaption: true
     property real angle: 0
-    readonly property int captionHeight: showCaption && control.text !== '' ? 20 : 0
+    readonly property int captionHeight: showCaption && control.caption !== '' ? 20 : 0
     readonly property string stateColor: (control.bad ? '#d97706' : control.ruleColor !== '' ? control.ruleColor
         : control.isOn ? control.fillColor : control.offColor).toString()
 
-    //任一项变化时重画
-    readonly property var watched: [width, height, stateColor, angle, control.text, control.color, control.fillColor,
-        control.offColor, control.minimum, control.maximum, control.sides, control.shownValue, control.display]
-    onWatchedChanged: requestPaint()
+    //任一项变化时重画 (避免每帧构造 JS 数组; 不可见时跳过绘制)
+    function schedulePaint() {
+        if(visible && width > 0 && height > 0) requestPaint()
+    }
+    onWidthChanged: schedulePaint()
+    onHeightChanged: schedulePaint()
+    onVisibleChanged: schedulePaint()
+    onStateColorChanged: schedulePaint()
+    onAngleChanged: schedulePaint()
+    Connections {
+        target: canvas.control
+        function onCaptionChanged() { canvas.schedulePaint() }
+        function onColorChanged() { canvas.schedulePaint() }
+        function onFillColorChanged() { canvas.schedulePaint() }
+        function onOffColorChanged() { canvas.schedulePaint() }
+        function onMinimumChanged() { canvas.schedulePaint() }
+        function onMaximumChanged() { canvas.schedulePaint() }
+        function onSidesChanged() { canvas.schedulePaint() }
+        function onShownValueChanged() { canvas.schedulePaint() }
+        function onDisplayChanged() { canvas.schedulePaint() }
+    }
 
     function draw(c, w, h) {}
 
@@ -24,7 +41,7 @@ Canvas {
         c.strokeStyle = '#64748b'
         c.fillStyle = stateColor
         draw(c, width, height - captionHeight)
-        if(captionHeight) label(c, control.text, width / 2, height - 5, 14)
+        if(captionHeight) label(c, control.caption, width / 2, height - 5, 14)
     }
 
     function radiusOf(w, h) { return Math.max(1, Math.min(w, h) / 2 - 2) }

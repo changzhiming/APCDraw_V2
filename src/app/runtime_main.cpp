@@ -14,7 +14,6 @@
 
 int main(int argc, char *argv[])
 {
-    QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication app(argc, argv);
     setupApplication("apcrun");
 
@@ -40,8 +39,7 @@ int main(int argc, char *argv[])
     Runtime runtime;
     if (!runtime.load(path, app.applicationDirPath() + "/drivers")) {
         QTextStream(stderr) << "无法运行工程: " << runtime.error() << ": " << path << "\n";
-        if (parser.positionalArguments().isEmpty())
-            QMessageBox::critical(nullptr, "无法运行工程", runtime.error());
+        QMessageBox::critical(nullptr, "无法运行工程", runtime.error() + "\n" + path);
         return 1;
     }
 
@@ -50,6 +48,7 @@ int main(int argc, char *argv[])
 
     registerQmlTypes();
     QQmlApplicationEngine engine;
+    setupQmlEngine(engine);
     engine.rootContext()->setContextProperty("startProject", path);
     engine.rootContext()->setContextProperty("debugMode", parser.isSet(debugOption));
     engine.rootContext()->setContextProperty("Rt", &runtime);

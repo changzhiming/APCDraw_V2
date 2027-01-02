@@ -1,10 +1,11 @@
-import QtQuick 2.14
-import QtQuick.Controls 2.14
-import QtQuick.Layouts 1.14
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
 import App.Native 1.0
 import "../shared"
 import "../shared/Script.js" as GB
 import "../shared/Rules.js" as Rules
+import "../shared/Schema.js" as Schema
 
 //表单的一行. 内容改变时调用 form.commit, 未改变时不提交, 避免多选时互相覆盖
 Item {
@@ -15,7 +16,7 @@ Item {
     property string error
     readonly property string kind: field.type || 'text'
     readonly property bool mixed: form.revision >= 0 && form.mixed[field.key] === true
-    readonly property bool above: kind === 'script' || kind === 'states'     //标题在上方, 编辑框占满整行
+    readonly property bool above: kind === 'script' || kind === 'states' || kind === 'list' || kind === 'formula'     //标题在上方, 编辑框占满整行
 
     visible: form.isShown(field, form.revision, form.collapsed)
     enabled: form.locked.indexOf(field.key) < 0
@@ -52,7 +53,7 @@ Item {
         y: line.above ? caption.height : 0
         width: parent.width - x
         sourceComponent: line.kind === 'section' ? section : line.kind === 'combo' ? combo : line.kind === 'bool' ? toggle
-                       : line.kind === 'script' ? script : line.kind === 'color' ? colorEditor : line.kind === 'image' ? imageEditor : line.kind === 'states' ? states : input
+                       : line.kind === 'script' ? script : line.kind === 'color' ? colorEditor : line.kind === 'image' ? imageEditor : line.kind === 'states' ? states : line.kind === 'list' ? list : line.kind === 'formula' ? formula : input
         onLoaded: line.load()
     }
     Label {
@@ -312,6 +313,72 @@ Item {
                 }
             }
         }
+    }
+    Component {
+        id: formula
+        //自由输入公式, 变量可从列表点选插入
+        RowLayout {
+            spacing: 4
+            height: Theme.fieldHeight
+            function show(value) {
+                expression.text = value
+                line.error = Schema.formulaError(value)
+            }
+            AppField {
+                id: expression
+                Layout.fillWidth: true
+                font.family: Theme.mono
+                placeholderText: line.mixed ? '多个值' : line.field.hint || ''
+                invalid: line.error !== ''
+                onTextEdited: line.error = Schema.formulaError(text)
+                onEditingFinished: line.push(text)
+            }
+            AppButton {
+                id: insert
+                iconName: 'add'
+                text: '变量'
+                onClicked: {
+                    variables.model = (line.field.self ? [{tag: '值', title: '{值}  ' + line.field.self}] : []).concat(line.field.names()
+                        .filter(function(name) { return name !== line.form.values.name })
+                        .map(function(name) { return {tag: name, title: name} }))
+                    inserter.open()
+                }
+                Popup {
+                    id: inserter
+                    x: parent.width - width
+                    y: parent.height + 2
+                    width: 220
+                    padding: 4
+                    background: Rectangle { radius: Theme.radius; color: Theme.panel; border.color: Theme.off }
+                    contentItem: ListView {
+                        id: variables
+                        implicitHeight: Math.min(contentHeight, 240)
+                        clip: true
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: Rectangle {
+                            width: ListView.view.width
+                            height: 28
+                            color: optionHover.hovered ? Theme.hover : 'transparent'
+                            Label { x: 6; width: parent.width - 10; height: parent.height; verticalAlignment: Text.AlignVCenter; text: modelData.title; elide: Text.ElideRight }
+                            HoverHandler { id: optionHover }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    expression.insert(expression.cursorPosition, '{' + modelData.tag + '}')
+                                    line.error = Schema.formulaError(expression.text)
+                                    line.push(expression.text)
+                                    inserter.close()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Component {
+        id: list
+        ListField { owner: line }
     }
     Component {
         id: script

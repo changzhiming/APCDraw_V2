@@ -1,16 +1,59 @@
 #include "system.h"
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QCursor>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QImageReader>
+#include <QPointer>
 #include <QProcess>
 #include <QQmlEngine>
+#include <QQuickImageProvider>
 #include <QRandomGenerator>
+#include <QSerialPortInfo>
 #include <QSettings>
-#include <QTextCodec>
+#include <QStringDecoder>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 #include "core/users.h"
 #include "projectstore.h"
+
+namespace {
+
+class AssetImageProvider : public QQuickImageProvider
+{
+public:
+    explicit AssetImageProvider(ProjectStore *store)
+        : QQuickImageProvider(QQuickImageProvider::Image), m_store(store) {}
+
+    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override
+    {
+        if (!m_store)
+            return QImage();
+        const int slash = id.indexOf(QLatin1Char('/'));
+        const QString name = slash >= 0 ? id.mid(slash + 1) : id;
+        QByteArray data = m_store->assetData(name);
+        if (data.isEmpty())
+            return QImage();
+
+        QBuffer buffer(&data);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
+        const QSize natural = reader.size();
+        if (size)
+            *size = natural;
+        if (requestedSize.width() > 0 && requestedSize.height() > 0)
+            reader.setScaledSize(natural.isValid() ? natural.scaled(requestedSize, Qt::KeepAspectRatio) : requestedSize);
+        return reader.read();
+    }
+
+private:
+    QPointer<ProjectStore> m_store;
+};
+
+} // namespace
 
 void registerQmlTypes()
 {
@@ -20,11 +63,19 @@ void registerQmlTypes()
                                      [](QQmlEngine *, QJSEngine *) -> QObject * { return new System; });
 }
 
+void setupQmlEngine(QQmlEngine &engine)
+{
+    if (auto *store = engine.singletonInstance<ProjectStore *>("App.Native", "Store")) {
+        store->setUseImageProvider(true);
+        engine.addImageProvider(QStringLiteral("apc"), new AssetImageProvider(store));
+    }
+}
+
 QStringList System::recentProjects() const
 {
     QStringList result;
     for (const QString &path : QSettings().value("recent").toStringList()) {
-        if (path.endsWith(".apc") && QFileInfo(path).isFile())
+        if (path.endsWith(QLatin1String(".apc")) && QFileInfo(path).isFile())
             result.append(path);
     }
     return result;
@@ -67,12 +118,22 @@ QString System::readText(const QUrl &url) const
     if (!file.open(QIODevice::ReadOnly))
         return QString();
     const QByteArray data = file.readAll();
-    QTextCodec::ConverterState state;
-    const QString text = QTextCodec::codecForName("UTF-8")->toUnicode(data.constData(), data.size(), &state);
-    if (state.invalidChars == 0)
+    QStringDecoder utf8(QStringDecoder::Utf8);
+    const QString text = utf8.decode(data);
+    if (!utf8.hasError())
         return text;
-    //中文版 Excel 导出的 CSV 通常是 GBK
-    return QTextCodec::codecForName("GB18030")->toUnicode(data);
+    //中文版 Excel 导出的 CSV 通常是 GB18030 / GBK
+#ifdef Q_OS_WIN
+    const int len = MultiByteToWideChar(54936, 0, data.constData(), int(data.size()), nullptr, 0);
+    if (len > 0) {
+        QString decoded(len, Qt::Uninitialized);
+        MultiByteToWideChar(54936, 0, data.constData(), int(data.size()),
+                            reinterpret_cast<wchar_t *>(decoded.data()), len);
+        return decoded;
+    }
+#endif
+    QStringDecoder local(QStringDecoder::System);
+    return local.decode(data);
 }
 
 bool System::writeText(const QUrl &url, const QString &text) const
@@ -82,6 +143,15 @@ bool System::writeText(const QUrl &url, const QString &text) const
         return false;
     const QByteArray data = QByteArray("\xEF\xBB\xBF") + text.toUtf8();
     return file.write(data) == data.size();
+}
+
+QStringList System::serialPorts() const
+{
+    QStringList names;
+    const QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
+    for (const QSerialPortInfo &port : ports)
+        names.append(port.portName());
+    return names;
 }
 
 QString System::randomSalt() const

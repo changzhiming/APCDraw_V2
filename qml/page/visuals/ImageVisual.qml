@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 import App.Native 1.0
 import "../../shared"
 import "../../shared/Rules.js" as Rules

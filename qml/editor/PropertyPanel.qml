@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 import "../shared"
 import "../shared/Schema.js" as Schema
 import "../shared/Registry.js" as Registry
@@ -55,11 +55,11 @@ Panel {
 
     Connections {
         target: Project
-        onConfigChanged: Qt.callLater(root.rebuild)
+        function onConfigChanged() { Qt.callLater(root.rebuild) }
     }
     Connections {
         target: editor
-        onRevisionChanged: Qt.callLater(root.refresh)
+        function onRevisionChanged() { Qt.callLater(root.refresh) }
     }
     FormView {
         id: form
@@ -67,6 +67,6 @@ Panel {
         anchors.fill: parent
         anchors.leftMargin: 12
         anchors.topMargin: 4
-        onEdited: editor.setProperty(key, value)
+        onEdited: function(key, value) { editor.setProperty(key, value) }
     }
 }

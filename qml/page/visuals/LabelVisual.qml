@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 
 Rectangle {
     property var control
@@ -10,7 +10,7 @@ Rectangle {
     Text {
         anchors.fill: parent
         anchors.margins: 2
-        text: control.hasTag ? control.display : control.text
+        text: control.hasTag && !control.ownText ? control.display : control.caption
         color: control.color
         font.pixelSize: control.fontSize
         font.bold: control.fontBold

@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 import App.Native 1.0
 import "../page"
 import "../shared"
@@ -39,7 +39,7 @@ Item {
 
     Connections {
         target: Project
-        onEdited: editor.touch()
+        function onEdited() { editor.touch() }
     }
     Timer { id: recorder; interval: 300; onTriggered: editor.record() }
 
@@ -296,7 +296,7 @@ Item {
         var gap = (to - from - used) / (items.length - 1), at = from
         items.forEach(function(c) { c[pos] = at; at += c[size] + gap })
     }
-    function layer(toFront) {
+    function orderLayer(toFront) {
         if(!selection.length) return
         step()
         var levels = current.controls.map(function(c) { return c.z })
@@ -331,7 +331,8 @@ Item {
         } else if(typeof page[key] === 'number') {
             var n = parseFloat(value)
             if(isNaN(n)) return
-            page[key] = key === 'windowWidth' || key === 'windowHeight' ? Math.max(50, n) : n
+            page[key] = key === 'windowWidth' || key === 'windowHeight' ? Math.max(50, n)
+                      : key === 'refreshInterval' ? Math.max(50, Math.min(60000, n)) : n
         } else {
             page[key] = value
         }
@@ -371,6 +372,7 @@ Item {
     function renameTags(renamed) {
         pages.forEach(function(page) {
             page.controls.forEach(function(c) {
+                if(renamed.hasOwnProperty(c.binding.showTag)) c.binding = Object.assign({}, c.binding, {showTag: renamed[c.binding.showTag]})
                 if(!c.binding.tag) return
                 var tag = c.binding.tag.split(/[;；,，]/).map(function(t) {
                     var name = t.trim()
@@ -385,7 +387,8 @@ Item {
         var used = Object.create(null)
         pages.forEach(function(page) {
             page.controls.forEach(function(c) {
-                ;(c.binding.tag || '').split(/[;；,，]/).forEach(function(name) { if(name.trim()) used[name.trim()] = true })
+                var names = (c.binding.tag || '').split(/[;；,，]/).concat(c.binding.showTag || '')
+                names.forEach(function(name) { if(name.trim()) used[name.trim()] = true })
             })
         })
         return used

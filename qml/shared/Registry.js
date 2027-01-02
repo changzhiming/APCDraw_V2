@@ -4,7 +4,7 @@
 
 var textStyle = {fontSize: 15, fontBold: false, fontFamily: '宋体'}
 var boxStyle = {backgroundColor: 'transparent', borderColor: '#b8c1cc', borderWidth: 0, borderRadius: 4}
-var widgetProps = {text: '', color: '#374151', fillColor: '#22c55e', offColor: '#a8b1bd', minimum: 0, maximum: 100, rules: [], runJS: ''}
+var widgetProps = {text: '', color: '#374151', fillColor: '#22c55e', offColor: '#a8b1bd', minimum: 0, maximum: 100, rules: []}
 
 function merge() {
     var result = {}
@@ -17,29 +17,29 @@ function widget(visual, width, height, extra) {
 
 var types = {
     '文本': {visual: 'LabelVisual', size: [120, 36], colorTarget: 'backgroundColor',
-             props: merge(textStyle, boxStyle, {text: '文本', color: '#1f2937', rules: [], runJS: ''})},
+             props: merge(textStyle, boxStyle, {text: '文本', color: '#1f2937', rules: []})},
     '按钮': {visual: 'ButtonVisual', size: [110, 44], colorTarget: 'backgroundColor',
-             props: merge(textStyle, boxStyle, {text: '按钮', color: '#ffffff', backgroundColor: '#1769c4', borderWidth: 1, borderColor: '#135aa8', rules: [], runJS: '', pressJS: ''})},
+             props: merge(textStyle, boxStyle, {text: '按钮', color: '#ffffff', backgroundColor: '#1769c4', borderWidth: 1, borderColor: '#135aa8', rules: []})},
     '输入': {visual: 'InputVisual', size: [140, 40], colorTarget: 'backgroundColor',
-             props: merge(textStyle, boxStyle, {text: '', color: '#1f2937', backgroundColor: '#ffffff', borderWidth: 1, rules: [], runJS: '', returnJS: ''})},
-    '滑块': {visual: 'SliderVisual', size: [220, 40], colorTarget: '', props: {minimum: 0, maximum: 100, runJS: ''}},
+             props: merge(textStyle, boxStyle, {text: '', color: '#1f2937', backgroundColor: '#ffffff', borderWidth: 1, rules: []})},
+    '滑块': {visual: 'SliderVisual', size: [220, 40], colorTarget: '', props: {minimum: 0, maximum: 100}},
     '下拉选择': {visual: 'SelectVisual', size: [140, 36], colorTarget: '',
-             props: {fontSize: 14, fontFamily: '宋体', options: [{when: '0', text: '手动'}, {when: '1', text: '自动'}], runJS: ''}},
+             props: {fontSize: 14, fontFamily: '宋体', options: [{when: '0', text: '手动'}, {when: '1', text: '自动'}]}},
     '时钟': {visual: 'ClockVisual', size: [220, 36], colorTarget: 'backgroundColor',
-             props: merge(textStyle, boxStyle, {color: '#1f2937', timeFormat: 'yyyy-MM-dd hh:mm:ss', runJS: ''})},
+             props: merge(textStyle, boxStyle, {color: '#1f2937', timeFormat: 'yyyy-MM-dd hh:mm:ss'})},
     '状态文本': {visual: 'StateTextVisual', size: [110, 36], colorTarget: 'backgroundColor',
-             props: merge(textStyle, boxStyle, {text: '状态', color: '#ffffff', backgroundColor: '#64748b', runJS: '',
+             props: merge(textStyle, boxStyle, {text: '状态', color: '#ffffff', backgroundColor: '#64748b',
                  rules: [{when: '0', text: '停止', color: '#64748b'}, {when: '1', text: '运行', color: '#16a34a'}, {when: '2', text: '故障', color: '#dc2626'}]})},
     '数值卡': {visual: 'CardVisual', size: [180, 90], colorTarget: 'fillColor',
-             props: merge(textStyle, boxStyle, {text: '名称', color: '#475569', backgroundColor: '#ffffff', borderWidth: 1, fillColor: '#1769c4', rules: [], runJS: ''})},
+             props: merge(textStyle, boxStyle, {text: '名称', color: '#475569', backgroundColor: '#ffffff', borderWidth: 1, fillColor: '#1769c4', rules: []})},
     '进度条': widget('ProgressVisual', 220, 28, {fillColor: '#3b9ae8'}),
-    '报警列表': {visual: 'AlarmListVisual', size: [640, 200], colorTarget: '', props: {fontSize: 13, runJS: ''}},
+    '报警列表': {visual: 'AlarmListVisual', size: [640, 200], colorTarget: '', props: {fontSize: 13}},
     '流动管道': widget('FlowVisual', 200, 24, {fillColor: '#3b9ae8'}),
     '传送带': widget('FlowVisual', 240, 70),
     '风机': widget('RotorVisual', 100, 100),
     '储罐': widget('LevelVisual', 120, 180, {fillColor: '#3b9ae8'}),
     '图片': {visual: 'ImageVisual', size: [100, 100], colorTarget: '',
-             props: {imageSource: '', badImage: '', stateImages: [], runJS: ''}},
+             props: {imageSource: '', badImage: '', stateImages: []}},
     '矩形': widget('ShapeVisual', 140, 90, {fillColor: '#cbd5e1'}),
     '圆形': widget('ShapeVisual', 90, 90, {fillColor: '#cbd5e1'}),
     '多边形': widget('ShapeVisual', 90, 90, {fillColor: '#cbd5e1', sides: 3}),

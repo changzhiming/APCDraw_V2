@@ -1,5 +1,5 @@
-import QtQuick 2.14
-import QtQuick.Controls 2.14
+import QtQuick
+import QtQuick.Controls
 import "../shared"
 
 //列表行: 图标 + 名称, 悬停时右侧显示操作按钮
@@ -10,12 +10,13 @@ Rectangle {
     property bool selected: false
     default property alias actions: tools.data
     signal clicked()
+    signal doubleClicked()
 
     implicitHeight: 32
     color: selected ? Theme.selected : hover.hovered ? Theme.hover : 'transparent'
 
     Rectangle { width: 3; height: parent.height; color: Theme.accent; visible: row.selected }
-    MouseArea { anchors.fill: parent; onClicked: row.clicked() }
+    MouseArea { anchors.fill: parent; onClicked: row.clicked(); onDoubleClicked: row.doubleClicked() }
     HoverHandler { id: hover }
     Icon {
         id: image

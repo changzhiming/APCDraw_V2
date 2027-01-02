@@ -19,6 +19,7 @@
         <file>components/FormView.qml</file>
         <file>components/Icon.qml</file>
         <file>components/Led.qml</file>
+        <file>components/ListField.qml</file>
         <file>components/ListRow.qml</file>
         <file>components/Panel.qml</file>
         <file>components/ToolBtn.qml</file>

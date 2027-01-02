@@ -1,7 +1,6 @@
-import QtQuick 2.14
+import QtQuick
 import App.Native 1.0
 import "../shared"
-import "../shared/Script.js" as GB
 import "../shared/Registry.js" as Registry
 
 //一个组态窗口, 编辑器和运行程序共用
@@ -24,14 +23,9 @@ Rectangle {
     property real borderWidth: 1
     property real borderRadius: 0
     property string backgroundImage: ''
-    property string enterJS: ''
-    property string runJS: ''
-    property string leaveJS: ''
-    property int timerInterval: 1000
-    property int controlInterval: 1000
+    property int refreshInterval: 100       //画面数据刷新周期
     readonly property var keys: ['pageName', 'windowType', 'permission', 'windowWidth', 'windowHeight', 'backgroundColor',
-        'borderColor', 'borderWidth', 'borderRadius', 'backgroundImage', 'enterJS', 'runJS', 'leaveJS',
-        'timerInterval', 'controlInterval']
+        'borderColor', 'borderWidth', 'borderRadius', 'backgroundImage', 'refreshInterval']
 
     width: windowWidth
     height: windowHeight
@@ -68,14 +62,6 @@ Rectangle {
         controls = controls.filter(function(c) { return removed.indexOf(c) < 0 })
         removed.forEach(function(c) { c.visible = false; c.destroy() })
     }
-    function runScript(script) {
-        if(!script) return
-        try {
-            eval(script)
-        } catch(error) {
-            console.warn(pageName + ' 脚本错误: ' + error)
-        }
-    }
 
     Component {
         id: factory
@@ -96,9 +82,9 @@ Rectangle {
         anchors.fill: parent
         enabled: page.editor !== null
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onPressed: page.editor.beginDraw(Qt.point(mouse.x, mouse.y), mouse.modifiers)
-        onPositionChanged: page.editor.moveDraw(Qt.point(mouse.x, mouse.y))
-        onReleased: page.editor.endDraw(Qt.point(mouse.x, mouse.y))
+        onPressed: function(mouse) { page.editor.beginDraw(Qt.point(mouse.x, mouse.y), mouse.modifiers) }
+        onPositionChanged: function(mouse) { page.editor.moveDraw(Qt.point(mouse.x, mouse.y)) }
+        onReleased: function(mouse) { page.editor.endDraw(Qt.point(mouse.x, mouse.y)) }
     }
     Item { id: content; anchors.fill: parent }
     Rectangle {
@@ -107,24 +93,5 @@ Rectangle {
         border.color: page.borderColor
         border.width: page.borderWidth
         radius: page.borderRadius
-    }
-
-    //运行期间的定时脚本
-    Timer {
-        interval: Math.max(50, page.timerInterval)
-        repeat: true
-        running: page.runMode && page.active && page.runJS !== ''
-        onTriggered: GB.runAutomatic(function() { page.runScript(page.runJS) })
-    }
-    Timer {
-        interval: Math.max(50, page.controlInterval)
-        repeat: true
-        running: page.runMode && page.active
-        onTriggered: GB.runAutomatic(function() {
-            page.controls.forEach(function(c) { c.runScript(c.runJS) })
-        })
-    }
-    onActiveChanged: {
-        if(runMode) GB.runAutomatic(function() { page.runScript(page.active ? page.enterJS : page.leaveJS) })
     }
 }

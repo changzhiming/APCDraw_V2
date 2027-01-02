@@ -16,6 +16,8 @@ public:
 
     void add(const QString &tag, qint64 time, double value) { m_history->add(tag, time, value); }
     void log(const QString &category, const QString &user, const QString &text) { m_history->log(category, user, text); }
+    void retain(const QString &tag, double value) { m_history->retain(tag, value); }
+    QHash<QString, double> retained();      //等待存储线程读完
 
 
     //在存储线程执行, 可在任意线程调用

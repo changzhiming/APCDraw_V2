@@ -1,7 +1,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QModbusTcpServer>
 #include <QSqlQuery>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -10,6 +9,7 @@
 #include "core/history.h"
 #include "core/projectdb.h"
 #include "core/runtime.h"
+#include "modbustcpserver.h"
 
 //用内置的 Modbus TCP 从站模拟设备
 class TestEngine : public QObject
@@ -18,7 +18,7 @@ class TestEngine : public QObject
 
 private:
     QTemporaryDir m_dir;
-    QModbusTcpServer m_server;
+    TestModbusServer m_server;
 
     static ProjectDb::Row row(const QJsonObject &object)
     {
@@ -31,29 +31,25 @@ private:
     quint16 reg(int address)
     {
         quint16 value = 0;
-        m_server.data(QModbusDataUnit::HoldingRegisters, quint16(address), &value);
+        m_server.data(TestModbusServer::HoldingRegisters, quint16(address), &value);
         return value;
     }
     void setReg(int address, quint16 value)
     {
-        m_server.setData(QModbusDataUnit::HoldingRegisters, quint16(address), value);
+        m_server.setData(TestModbusServer::HoldingRegisters, quint16(address), value);
     }
     bool listen()
     {
-        return m_server.connectDevice();
+        return m_server.listen();
     }
 
 private slots:
     void initTestCase()
     {
-        QModbusDataUnitMap map;
-        for (auto type : {QModbusDataUnit::Coils, QModbusDataUnit::DiscreteInputs,
-                          QModbusDataUnit::InputRegisters, QModbusDataUnit::HoldingRegisters})
-            map.insert(type, {type, 0, 100});
-        m_server.setMap(map);
-        m_server.setConnectionParameter(QModbusDevice::NetworkAddressParameter, "127.0.0.1");
-        m_server.setConnectionParameter(QModbusDevice::NetworkPortParameter, 15020);
-        m_server.setServerAddress(1);
+        for (auto type : {TestModbusServer::Coils, TestModbusServer::DiscreteInputs,
+                          TestModbusServer::InputRegisters, TestModbusServer::HoldingRegisters})
+            m_server.setRegisterCount(type, 100);
+        m_server.setPort(15020);
         QVERIFY(listen());
 
         ProjectDb project;
@@ -74,6 +70,115 @@ private slots:
                                              {"limit", "50"}, {"deadband", "5"}, {"message", "温度高"}})}));
         const QString hash = Users::hashPassword("123", "s");
         QVERIFY(project.write("user", {row({{"name", "op"}, {"role", "操作员"}, {"salt", "s"}, {"hash", hash}})}));
+    }
+
+    //公式变量随引用的变量更新, 内存变量退出后保留
+    void formulasAndRetain()
+    {
+        const QString path = m_dir.filePath("formula.apc");
+        {
+            ProjectDb project;
+            QVERIFY(project.create(path));
+            const auto memory = [](const QString &name, const QString &formula, bool retain) {
+                return row({{"name", name}, {"type", "Double"}, {"readExpr", formula}, {"retain", retain ? "true" : "false"}});
+            };
+            QVERIFY(project.write("tag", {memory("变量1", "", true), memory("变量2", "", false),
+                                          memory("商", "{变量1} / {变量2}", false), memory("两倍", "{商} * 2", false),
+                                          memory("环a", "{环b}", false), memory("环b", "{环a}", false)}));
+        }
+        int id = 0;
+        {
+            Engine engine;
+            QVERIFY(engine.load(path, QString()));
+            engine.start();
+            QCOMPARE(engine.state("商").quality, int(QualityFormula));     //除数为 0
+            QCOMPARE(engine.write("变量1", 9, "", false, ++id), QString());
+            QCOMPARE(engine.write("变量2", 3, "", false, ++id), QString());
+            QCOMPARE(engine.value("商").toDouble(), 3.0);
+            QCOMPARE(engine.value("两倍").toDouble(), 6.0);
+            QVERIFY(!engine.write("商", 1, "", false, ++id).isEmpty());
+            QCOMPARE(engine.state("环a").quality, int(QualityFormula));
+        }
+        Engine engine;
+        QVERIFY(engine.load(path, QString()));
+        engine.start();
+        QCOMPARE(engine.value("变量1").toDouble(), 9.0);
+        QCOMPARE(engine.value("变量2").toDouble(), 0.0);
+    }
+
+    //后台任务: 触发, 回差, 恢复, 执行一次与保持, 附加条件, 持续时间
+    void tasks()
+    {
+        const QString path = m_dir.filePath("task.apc");
+        {
+            ProjectDb project;
+            QVERIFY(project.create(path));
+            QVector<ProjectDb::Row> tags;
+            for (const char *name : {"变量1", "变量2", "变量3", "保持", "手动", "延时", "计数", "a1", "a2", "a3", "a4", "a5"})
+                tags.append(row({{"name", name}, {"type", "Double"}}));
+            QVERIFY(project.write("tag", tags));
+            const QJsonObject when{{"tag", "变量1"}, {"compare", "大于"}, {"limit", "100"}, {"period", "50"}};
+            const auto task = [&](const QString &name, const QJsonObject &extra) {
+                QJsonObject object = when;
+                object["name"] = name;
+                for (auto it = extra.begin(); it != extra.end(); ++it)
+                    object[it.key()] = it.value();
+                return row(object);
+            };
+            QVERIFY(project.write("task", {
+                task("联动", {{"deadband", "10"}, {"tag1", "变量2"}, {"value1", "1"}, {"restore1", "0"},
+                              {"tag2", "变量3"}, {"value2", "{值} * 2"}}),
+                task("保持", {{"mode", "满足期间保持"}, {"extra", "{手动} == 0"}, {"tag1", "保持"}, {"value1", "5"}}),
+                task("延时", {{"hold", "600"}, {"tag1", "延时"}, {"value1", "1"}}),
+                task("停用", {{"state", "停用"}, {"tag1", "手动"}, {"value1", "1"}}),
+                //以上为旧格式, 以下为条件和写入不限条数的格式
+                row({{"name", "任一"}, {"period", "50"}, {"join", "任一满足"},
+                     {"conditions", R"([{"tag":"变量1","compare":"大于","value":"1000"},{"tag":"变量1","compare":"大于等于","value":"{变量3}"}])"},
+                     {"actions", R"([{"tag":"a1","on":"1"},{"tag":"a2","on":"2"},{"tag":"a3","on":"3"},{"tag":"a4","on":"{变量1} + 4","off":"-1"}])"}}),
+                row({{"name", "全部"}, {"period", "50"},
+                     {"conditions", R"([{"tag":"变量1","compare":"大于","value":"100"},{"tag":"手动","compare":"等于","value":"1"}])"},
+                     {"actions", R"([{"tag":"a5","on":"1","off":"0"}])"}}),
+                row({{"name", "累计"}, {"period", "50"}, {"mode", "每个周期都写"}, {"conditions", "[]"},
+                     {"actions", R"([{"tag":"计数","on":"{计数} + 1"}])"}}),
+                row({{"name", "缺变量"}, {"period", "50"}, {"conditions", R"([{"tag":"没有","compare":"大于","value":"0"}])"},
+                     {"actions", R"([{"tag":"a5","on":"9"}])"}})}));
+        }
+        Engine engine;
+        QVERIFY(engine.load(path, QString()));
+        engine.start();
+        int id = 0;
+        const auto set = [&](const QString &name, double value) { QCOMPARE(engine.write(name, value, "", false, ++id), QString()); };
+        const auto get = [&](const QString &name) { return engine.value(name).toDouble(); };
+        QTest::qWait(150);
+        QCOMPARE(get("变量2"), 0.0);
+        QTRY_VERIFY(get("计数") >= 3);
+        QTRY_COMPARE(get("a4"), 4.0);       //0 >= {变量3}
+        QCOMPARE(get("a1") + get("a2") + get("a3"), 6.0);
+        set("变量1", 150);
+        QTRY_COMPARE(get("变量2"), 1.0);
+        QCOMPARE(get("变量3"), 300.0);
+        QTRY_COMPARE(get("保持"), 5.0);
+        QCOMPARE(get("延时"), 0.0);
+        set("变量3", 7);
+        set("保持", 7);
+        QTRY_COMPARE(get("保持"), 5.0);     //保持方式重新写入
+        QTest::qWait(150);
+        QCOMPARE(get("变量3"), 7.0);        //执行一次的不再写
+        QTRY_COMPARE(get("延时"), 1.0);
+        QCOMPARE(get("a5"), 0.0);
+        set("手动", 1);
+        QTRY_COMPARE(get("a5"), 1.0);
+        QTest::qWait(150);
+        set("保持", 8);
+        QTest::qWait(150);
+        QCOMPARE(get("保持"), 8.0);         //附加条件不成立
+        set("变量1", 95);
+        QTest::qWait(150);
+        QCOMPARE(get("变量2"), 1.0);        //在回差内
+        set("变量1", 80);
+        QTRY_COMPARE(get("变量2"), 0.0);
+        QCOMPARE(get("手动"), 1.0);
+        QTRY_COMPARE(get("a5"), 0.0);
     }
 
     //屏蔽: 恢复后仍能解除; 解除时条件成立则重新报警
@@ -329,6 +434,81 @@ private slots:
         QCOMPARE(other.readAll(), QByteArray("hello"));
     }
 
+    //小空缺合并成一次读取; 空缺里有非法地址时在空缺处拆开
+    void gapMerge()
+    {
+        const QString path = m_dir.filePath("gap.apc");
+        auto slow = [](const QString &name, int address) {
+            QJsonObject object = tag(name, "UInt16", address);
+            object["period"] = 60000;
+            return row(object);
+        };
+        {
+            ProjectDb db;
+            QVERIFY(db.create(path));
+            QVERIFY(db.write("device", {row({{"name", "plc"}, {"url", "127.0.0.1"}, {"port", "15020"}, {"unitId", 1}})}));
+            QVERIFY(db.write("tag", {slow("a", 20), slow("b", 30), slow("c", 40)}));
+        }
+        setReg(20, 1);
+        setReg(30, 2);
+        setReg(40, 3);
+        {
+            Engine engine;
+            QVERIFY(engine.load(path, QCoreApplication::applicationDirPath() + "/drivers"));
+            const int before = m_server.requestCount();
+            engine.start();
+            QTRY_COMPARE(engine.value("c").toDouble(), 3.0);
+            QCOMPARE(engine.value("a").toDouble(), 1.0);
+            QCOMPARE(engine.value("b").toDouble(), 2.0);
+            QCOMPARE(m_server.requestCount() - before, 1);
+        }
+        {
+            ProjectDb db;
+            QVERIFY(db.open(path));
+            QVERIFY(db.write("tag", {slow("in", 90), slow("in2", 91), slow("out", 105)}));
+        }
+        setReg(90, 4);
+        setReg(91, 5);
+        Engine engine;
+        QVERIFY(engine.load(path, QCoreApplication::applicationDirPath() + "/drivers"));
+        const int before = m_server.requestCount();
+        engine.start();
+        QTRY_COMPARE(engine.state("out").quality, int(QualityAddress));
+        QTRY_COMPARE(engine.value("in2").toDouble(), 5.0);
+        QCOMPARE(engine.value("in").toDouble(), 4.0);
+        QCOMPARE(m_server.requestCount() - before, 3);
+    }
+
+    //RTU 串口打不开: 同一串口的两个从站都进入重连, 写入被拒绝
+    void rtuNoPort()
+    {
+        const QString path = m_dir.filePath("rtu.apc");
+        auto device = [](const QString &name, int unit) {
+            return row({{"name", name}, {"protocol", "Modbus RTU"}, {"serialPort", "COM250"}, {"baudRate", "9600"},
+                        {"unitId", unit}, {"reconnect", 100}});
+        };
+        QJsonObject second = tag("b", "UInt16", 0);
+        second["device"] = "slave2";
+        QJsonObject first = tag("a", "UInt16", 0);
+        first["device"] = "slave1";
+        {
+            ProjectDb db;
+            QVERIFY(db.create(path));
+            QVERIFY(db.write("device", {device("slave1", 1), device("slave2", 2)}));
+            QVERIFY(db.write("tag", {row(first), row(second)}));
+        }
+        Engine engine;
+        QVERIFY(engine.load(path, QCoreApplication::applicationDirPath() + "/drivers"));
+        engine.start();
+        QTRY_COMPARE(engine.state("b").quality, int(QualityOffline));
+        QCOMPARE(engine.state("a").quality, int(QualityOffline));
+        QTest::qWait(350);      //经过几次重连
+        for (const QVariant &value : engine.devices())
+            QCOMPARE(value.toMap().value("state").toString(), QString("重连中"));
+        QVERIFY(!engine.write("a", 1, "op", false, 1).isEmpty());
+        engine.stop();
+    }
+
     void modbus()
     {
         setReg(0, quint16(qint16(-123)));
@@ -353,7 +533,7 @@ private slots:
         QTRY_COMPARE(engine.value("last").toDouble(), 7.0);
         QTRY_VERIFY(engine.value("last2").isValid());
         QVERIFY(!engine.value("beyond").isValid());
-        QCOMPARE(engine.state("beyond").quality, int(QualityAddress));
+        QTRY_COMPARE(engine.state("beyond").quality, int(QualityAddress));
         QCOMPARE(engine.state("temp").quality, int(QualityGood));
         const qint64 sampled = engine.state("temp").time;
         QTRY_VERIFY(engine.state("temp").time > sampled);   //值不变也更新时间

@@ -19,7 +19,8 @@ QStringList History::schema(const QString &database)
 {
     return {QString("CREATE TABLE IF NOT EXISTS %1.history(tag TEXT, time INTEGER, value REAL)").arg(database),
             QString("CREATE INDEX IF NOT EXISTS %1.history_tag_time ON history(tag, time)").arg(database),
-            QString("CREATE TABLE IF NOT EXISTS %1.log(time INTEGER, category TEXT, user TEXT, text TEXT)").arg(database)};
+            QString("CREATE TABLE IF NOT EXISTS %1.log(time INTEGER, category TEXT, user TEXT, text TEXT)").arg(database),
+            QString("CREATE TABLE IF NOT EXISTS %1.retain(tag TEXT PRIMARY KEY, value REAL)").arg(database)};
 }
 
 void History::close()
@@ -43,6 +44,8 @@ bool History::open()
             QSqlQuery query(m_db);
             query.exec("PRAGMA journal_mode=WAL");
             query.exec("PRAGMA synchronous=NORMAL");
+            query.exec("PRAGMA cache_size=-16000");
+            query.exec("PRAGMA temp_store=MEMORY");
             bool ok = true;
             for (const QString &statement : schema())
                 ok = ok && query.exec(statement);
@@ -76,16 +79,35 @@ void History::log(const QString &category, const QString &user, const QString &t
     m_entries.append({QDateTime::currentMSecsSinceEpoch(), category, user, text});
 }
 
+void History::retain(const QString &tag, double value)
+{
+    QMutexLocker lock(&m_mutex);
+    m_retain.insert(tag, value);
+}
+
+QHash<QString, double> History::retained()
+{
+    flush();
+    QHash<QString, double> result;
+    QSqlQuery query(m_db);
+    query.exec("SELECT tag, value FROM retain");
+    while (query.next())
+        result.insert(query.value(0).toString(), query.value(1).toDouble());
+    return result;
+}
+
 bool History::flush()
 {
     QVector<Sample> samples;
     QVector<Entry> entries;
+    QHash<QString, double> retain;
     {
         QMutexLocker lock(&m_mutex);
         samples.swap(m_samples);
         entries.swap(m_entries);
+        retain.swap(m_retain);
     }
-    if (samples.isEmpty() && entries.isEmpty())
+    if (samples.isEmpty() && entries.isEmpty() && retain.isEmpty())
         return m_db.isOpen() || open();
 
     bool ok = (m_db.isOpen() || open()) && m_db.transaction();
@@ -106,6 +128,12 @@ bool History::flush()
             query.addBindValue(entries[i].text);
             ok = query.exec();
         }
+        query.prepare("INSERT OR REPLACE INTO retain VALUES(?, ?)");
+        for (auto it = retain.cbegin(); ok && it != retain.cend(); ++it) {
+            query.addBindValue(it.key());
+            query.addBindValue(it.value());
+            ok = query.exec();
+        }
         if (!ok)
             qWarning() << "历史数据写入失败:" << query.lastError().text();
         query.finish();
@@ -122,6 +150,10 @@ bool History::flush()
         m_samples = samples + m_samples;
     if (entries.size() < 10000)
         m_entries = entries + m_entries;
+    for (auto it = retain.cbegin(); it != retain.cend(); ++it) {
+        if (!m_retain.contains(it.key()))       //期间写入的新值优先
+            m_retain.insert(it.key(), it.value());
+    }
     return false;
 }
 
@@ -150,6 +182,7 @@ QVariantList History::query(const QString &tag, qint64 from, qint64 to, int maxP
     QVariantList points;
     if (!m_db.isOpen() || to <= from)
         return points;
+    points.reserve(qMin(maxPoints + 2, 4096));
 
     const qint64 bucket = qMax<qint64>(1, (to - from) / qMax(1, maxPoints / 2));
     QSqlQuery query(m_db);
@@ -183,13 +216,14 @@ QVariantList History::query(const QString &tag, qint64 from, qint64 to, int maxP
     };
     while (query.next()) {
         const qint64 time = query.value(0).toLongLong();
-        const double value = query.value(1).toDouble();
-        if (query.value(1).isNull()) {
+        const QVariant raw = query.value(1);
+        if (raw.isNull()) {
             emitBucket();
             current = -1;
             points.append(QVariant(QVariantList{time, QVariant()}));
             continue;
         }
+        const double value = raw.toDouble();
         const qint64 index = (time - from) / bucket;
         if (index != current) {
             emitBucket();
@@ -235,7 +269,7 @@ bool History::exportCsv(const QStringList &tags, qint64 from, qint64 to, const Q
     if (!m_db.isOpen() || !file.open(QIODevice::WriteOnly))
         return false;
     QTextStream out(&file);
-    out.setCodec("UTF-8");
+    out.setEncoding(QStringConverter::Utf8);
     out.setGenerateByteOrderMark(true);
     out << "时间,变量,值\n";
     for (const QString &tag : tags) {

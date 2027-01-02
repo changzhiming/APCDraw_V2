@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 import App.Native 1.0
 import "../shared"
 
@@ -22,6 +22,7 @@ Item {
             readonly property bool corner: (atLeft || atRight) && (atTop || atBottom)
             property point from
             property rect start
+            property bool systemResizing: false
 
             x: atRight ? root.width - width : 0
             y: atBottom ? root.height - height : 0
@@ -31,15 +32,14 @@ Item {
             cursorShape: !corner ? (atLeft || atRight ? Qt.SizeHorCursor : Qt.SizeVerCursor)
                        : (atLeft && atTop) || (atRight && atBottom) ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
             onPressed: {
-                if(typeof root.window.startSystemResize === 'function') {
-                    root.window.startSystemResize(edges)
-                    return
-                }
+                systemResizing = typeof root.window.startSystemResize === 'function' && root.window.startSystemResize(edges)
+                if(systemResizing) return
                 from = System.cursorPos()
                 start = Qt.rect(root.window.x, root.window.y, root.window.width, root.window.height)
             }
+            onReleased: systemResizing = false
             onPositionChanged: {
-                if(!pressed || typeof root.window.startSystemResize === 'function') return
+                if(!pressed || systemResizing) return
                 var now = System.cursorPos(), dx = now.x - from.x, dy = now.y - from.y
                 var w = Math.max(root.window.minimumWidth, start.width + (atLeft ? -dx : atRight ? dx : 0))
                 var h = Math.max(root.window.minimumHeight, start.height + (atTop ? -dy : atBottom ? dy : 0))

@@ -1,5 +1,5 @@
 pragma Singleton
-import QtQuick 2.14
+import QtQuick
 
 //现代工业组态风 (浅钢灰工作台): 统一冷灰层级, 工业蓝强调, 红黄绿只用于状态
 QtObject {
@@ -22,11 +22,8 @@ QtObject {
     readonly property color off: '#98a3b2'
     readonly property color canvas: '#cfd6df'
 
-    //运行态顶部状态栏 (深岩灰, 突出设备灯和报警)
+    //提示消息
     readonly property color runBar: '#22303c'
-    readonly property color runBarHover: '#314454'
-    readonly property color runBarText: '#edf2f7'
-    readonly property color runBarDim: '#9eb0c2'
     readonly property color runBarAccent: '#38a3d1'
 
     readonly property string mono: 'Monospace'

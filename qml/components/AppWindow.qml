@@ -1,6 +1,6 @@
-import QtQuick 2.14
-import QtQuick.Controls 2.14
-import QtQuick.Window 2.14
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Window
 import "../shared"
 
 //带工业风配色和消息提示的主窗口. 不用系统标题栏, 各窗口自己放 WindowDrag 和 WindowButtons

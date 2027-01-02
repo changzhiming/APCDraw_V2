@@ -1,10 +1,11 @@
-import QtQuick 2.14
-import Qt.labs.platform 1.1
-import QtQuick.Controls 2.14
-import QtQuick.Layouts 1.14
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import QtQuick.Layouts
 import App.Native 1.0
 import "../shared"
 import "../shared/Csv.js" as Csv
+import "../shared/Schema.js" as Schema
 import "../components"
 
 //变量/报警/用户 共用的表格编辑器: 左侧分组, 中间表格, 右侧详情. 可多选后批量修改
@@ -21,6 +22,7 @@ AppDialog {
     property var apply: function(rows) {}
     property string noun: '名称'
     property bool csv: false
+    property int detailWidth: 320
     property bool grouped: false
     property string group: ''           //空串为全部
     property var selection: []          //选中的行号
@@ -34,6 +36,7 @@ AppDialog {
         iconName = options.icon
         noun = options.noun
         csv = !!options.csv
+        detailWidth = options.detailWidth || 320
         validate = options.validate
         apply = options.apply
         columns = options.columns
@@ -46,6 +49,14 @@ AppDialog {
         revision++
         select(rows.length ? [0] : [])
         open()
+    }
+
+    //选中指定名称的行并滚动到可见
+    function locate(name) {
+        var index = rows.findIndex(function(r) { return r.name === name })
+        if(index < 0) return
+        select([index])
+        Qt.callLater(function() { table.positionViewAtIndex(visibleRows.indexOf(index), ListView.Center) })
     }
 
     //---- 分组与过滤 ----
@@ -69,7 +80,7 @@ AppDialog {
         for(var i = 0; i < rows.length; i++) {
             var row = rows[i], path = row.group || ''
             if(group && path !== group && path.indexOf(group + '/') !== 0) continue
-            if(needle && ['name', 'alias', 'description', 'device', 'tag', 'message'].every(function(key) {
+            if(needle && ['name', 'description', 'device', 'tag', 'message', 'conditions', 'actions'].every(function(key) {
                 return String(row[key] || '').toLowerCase().indexOf(needle) < 0 })) continue
             result.push(i)
         }
@@ -77,6 +88,7 @@ AppDialog {
     }
     function cell(row, column) {
         if(column.needs && !row[column.needs]) return ''
+        if(column.text) return column.text(row)
         var value = row[column.key]
         return value === undefined || value === '' ? column.empty || '' : String(value)
     }
@@ -152,8 +164,19 @@ AppDialog {
         select([])
     }
     function setValue(key, value) {
+        if(key === 'name') renameInFormulas(selection[0], value)
         selection.forEach(function(i) { rows[i][key] = value })
         revision++
+    }
+    //改名时同步其他行公式里的引用
+    function renameInFormulas(index, name) {
+        var from = rows[index].name
+        if(!from || !name || rows.some(function(r) { return r.name === name })) return
+        rows.forEach(function(r) {
+            ;['readExpr', 'writeExpr'].forEach(function(key) {
+                if(r[key]) r[key] = Schema.renameInFormula(r[key], from, name)
+            })
+        })
     }
 
     function exportCsv(url) {
@@ -314,7 +337,7 @@ AppDialog {
                                 rightPadding: 4
                                 verticalAlignment: Text.AlignVCenter
                                 elide: Text.ElideRight
-                                text: entry.row ? root.cell(entry.row, modelData) : ''
+                                text: root.revision >= 0 && entry.row ? root.cell(entry.row, modelData) : ''
                                 color: modelData.key === 'level' ? Theme.levelColor(text) : modelData.key === 'name' ? Theme.text : '#4b5563'
                                 font.bold: modelData.key === 'level'
                             }
@@ -338,7 +361,7 @@ AppDialog {
             anchors.right: parent.right
             anchors.top: bar.bottom
             anchors.bottom: bottomBar.top
-            width: 320
+            width: root.detailWidth
             color: Theme.panel
             Rectangle { width: 1; height: parent.height; color: Theme.border }
             Label {
@@ -409,7 +432,7 @@ AppDialog {
         id: importDialog
         nameFilters: ['CSV (*.csv)']
         onAccepted: {
-            var count = root.importCsv(file)
+            var count = root.importCsv(selectedFile)
             status.show(count ? '已导入 ' + count + ' 条, 保存后生效' : '没有可导入的内容, 首行需要有"名称"列', !count)
         }
     }
@@ -419,7 +442,7 @@ AppDialog {
         defaultSuffix: 'csv'
         nameFilters: ['CSV (*.csv)']
         onAccepted: {
-            var ok = root.exportCsv(file)
+            var ok = root.exportCsv(selectedFile)
             status.show(ok ? '导出完成' : '导出失败', !ok)
         }
     }

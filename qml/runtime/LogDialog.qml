@@ -1,6 +1,6 @@
-import QtQuick 2.14
-import QtQuick.Controls 2.14
-import QtQuick.Layouts 1.14
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
 import "../shared"
 import "../components"
 
@@ -20,7 +20,7 @@ AppDialog {
         anchors.fill: parent
         AppComboBox {
             id: filter
-            model: ['全部', '登录', '操作', '报警', '系统', '通讯']
+            model: ['全部', '登录', '操作', '报警', '任务', '系统', '通讯']
             onActivated: load(index === 0 ? '' : textAt(index))
         }
         ListView {

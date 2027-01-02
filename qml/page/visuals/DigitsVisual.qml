@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 
 //七段数码管
 CanvasVisual {

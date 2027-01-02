@@ -1,6 +1,7 @@
 #ifndef HISTORY_H
 #define HISTORY_H
 
+#include <QHash>
 #include <QMutex>
 #include <QSqlDatabase>
 #include <QVariantList>
@@ -16,6 +17,8 @@ public:
 
     void add(const QString &tag, qint64 time, double value);
     void log(const QString &category, const QString &user, const QString &text);
+    void retain(const QString &tag, double value);  //退出后保留的变量值, 同样先写内存
+    QHash<QString, double> retained();
 
     bool open();    //文件损坏时改名保留并新建
     bool flush();   //失败时数据留在内存, 下次重试
@@ -47,9 +50,10 @@ private:
     const QString m_path;
     const QString m_connection;
     QSqlDatabase m_db;
-    QMutex m_mutex;                 //保护下面两个缓冲
+    QMutex m_mutex;                 //保护下面三个缓冲
     QVector<Sample> m_samples;
     QVector<Entry> m_entries;
+    QHash<QString, double> m_retain;
 };
 
 #endif // HISTORY_H

@@ -1,7 +1,7 @@
-import QtQuick 2.14
-import Qt.labs.platform 1.1
-import QtQuick.Controls 2.14
-import QtQuick.Layouts 1.14
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import QtQuick.Layouts
 import App.Native 1.0
 import "../shared"
 import "../components"
@@ -185,10 +185,10 @@ AppDialog {
         id: fileDialog
         fileMode: FileDialog.OpenFiles
         nameFilters: ['图片 (*.png *.jpg *.jpeg *.bmp *.gif *.svg)', 'All files (*)']
-        onAccepted: root.importUrls(files)
+        onAccepted: root.importUrls(selectedFiles)
     }
     FolderDialog {
         id: folderDialog
-        onAccepted: root.importFolder(folder)
+        onAccepted: root.importFolder(selectedFolder)
     }
 }

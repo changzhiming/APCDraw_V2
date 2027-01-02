@@ -13,7 +13,7 @@
 #include "history.h"
 
 static const int formatVersion = 3;
-static const char *const kinds[] = {"page", "device", "tag", "alarm", "user", "image"};
+static const char *const kinds[] = {"page", "device", "tag", "alarm", "task", "user", "image"};
 
 ProjectDb::ProjectDb() : m_connection(QUuid::createUuid().toString()) {}
 
@@ -150,6 +150,8 @@ bool ProjectDb::prepare()
     QSqlQuery query(m_db);
     query.exec("PRAGMA journal_mode=WAL");
     query.exec("PRAGMA synchronous=NORMAL");
+    query.exec("PRAGMA cache_size=-16000");
+    query.exec("PRAGMA temp_store=MEMORY");
     const char *const schema[] = {
         "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)",
         "CREATE TABLE IF NOT EXISTS item(kind TEXT, name TEXT, seq INTEGER, data TEXT, PRIMARY KEY(kind, name))",
@@ -173,6 +175,33 @@ void ProjectDb::close()
     QSqlDatabase::removeDatabase(m_connection);
 }
 
+//早期的任务只有一个条件和三个写入变量, 转成条件列表和写入列表
+static QString upgradeTask(const QString &data)
+{
+    QJsonObject task = QJsonDocument::fromJson(data.toUtf8()).object();
+    if (task.contains("actions") || !task.contains("tag"))
+        return data;
+    const QString tag = task.take("tag").toString();
+    const auto take = [&](const QString &key) {
+        return task.take(key).toVariant().toString().replace("{值}", "{" + tag + "}");
+    };
+    const auto json = [](const QJsonArray &list) {
+        return QString::fromUtf8(QJsonDocument(list).toJson(QJsonDocument::Compact));
+    };
+    const QString compare = take("compare");
+    const QJsonArray conditions{QJsonObject{{"tag", tag}, {"compare", compare.isEmpty() ? QString("大于") : compare}, {"value", take("limit")}}};
+    QJsonArray actions;
+    for (const QString index : {"1", "2", "3"}) {
+        const QJsonObject action{{"tag", task.take("tag" + index).toString()}, {"on", take("value" + index)}, {"off", take("restore" + index)}};
+        if (!action["tag"].toString().isEmpty())
+            actions.append(action);
+    }
+    task["extra"] = take("extra");
+    task["conditions"] = json(conditions);
+    task["actions"] = json(actions);
+    return QString::fromUtf8(QJsonDocument(task).toJson(QJsonDocument::Compact));
+}
+
 QVector<ProjectDb::Row> ProjectDb::read(const QString &kind) const
 {
     QVector<Row> rows;
@@ -182,6 +211,10 @@ QVector<ProjectDb::Row> ProjectDb::read(const QString &kind) const
     query.exec();
     while (query.next())
         rows.append({query.value(0).toString(), query.value(1).toString()});
+    if (kind == "task") {
+        for (Row &row : rows)
+            row.data = upgradeTask(row.data);
+    }
     return rows;
 }
 
@@ -312,20 +345,30 @@ bool ProjectDb::copyTo(const QString &path) const
         if (!target.write(kind, read(kind)))
             return false;
     }
-    //逐表复制其余内容
-    for (const QString &table : {QString("meta"), QString("asset"), QString("snapshot")}) {
+    //逐表复制其余内容 (单事务 + 预编译语句)
+    if (!target.m_db.transaction())
+        return false;
+    bool ok = true;
+    for (const QString &table : {QStringLiteral("meta"), QStringLiteral("asset"), QStringLiteral("snapshot")}) {
         QSqlQuery from(m_db);
-        if (!from.exec("SELECT * FROM " + table))
-            return false;
-        while (from.next()) {
-            QSqlQuery to(target.m_db);
-            const int columns = table == "snapshot" ? 3 : 2;
-            to.prepare(QString("INSERT OR REPLACE INTO %1 VALUES(%2)").arg(table, columns == 3 ? "?, ?, ?" : "?, ?"));
+        from.setForwardOnly(true);
+        if (!from.exec("SELECT * FROM " + table)) {
+            ok = false;
+            break;
+        }
+        QSqlQuery to(target.m_db);
+        const int columns = table == QLatin1String("snapshot") ? 3 : 2;
+        to.prepare(QString("INSERT OR REPLACE INTO %1 VALUES(%2)").arg(table, columns == 3 ? "?, ?, ?" : "?, ?"));
+        while (ok && from.next()) {
             for (int i = 0; i < columns; ++i)
                 to.addBindValue(from.value(i));
-            if (!to.exec())
-                return false;
+            ok = to.exec();
         }
+        if (!ok)
+            break;
     }
-    return true;
+    if (ok && target.m_db.commit())
+        return true;
+    target.m_db.rollback();
+    return false;
 }

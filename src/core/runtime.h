@@ -3,7 +3,9 @@
 
 #include <QHash>
 #include <QJSValue>
+#include <QMetaMethod>
 #include <QObject>
+#include <QSet>
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
@@ -28,17 +30,21 @@ public:
     QString quality() const;
     QVariant time() const;
     QString unit() const { return m_unit; }
-    bool watched() const { return receivers(SIGNAL(valueChanged())) > 0 || receivers(SIGNAL(timeChanged())) > 0; }
+    bool watched() const;
     void refresh();
 
 signals:
     void valueChanged();
     void timeChanged();
 
+protected:
+    void connectNotify(const QMetaMethod &signal) override;
+
 private:
     const QString m_name, m_unit;
-    const Runtime *m_runtime;
+    Runtime *m_runtime;
     TagState m_last;
+    bool m_changed = false;     //有新绑定读到了与 m_last 不同的值, 下次刷新必须通知
 };
 
 //界面访问引擎的唯一入口 (QML 中的 Rt). 引擎在采集线程运行, 界面卡住时采集, 报警和存储照常进行
@@ -51,6 +57,7 @@ class Runtime : public QObject
     Q_PROPERTY(bool hasUsers READ hasUsers CONSTANT)
     Q_PROPERTY(QString userName READ userName NOTIFY userChanged)
     Q_PROPERTY(int level READ level NOTIFY userChanged)
+    Q_PROPERTY(int refreshInterval READ refreshInterval WRITE setRefreshInterval)   //界面刷新周期, 毫秒
 
 public:
     explicit Runtime(QObject *parent = nullptr);
@@ -67,6 +74,8 @@ public:
     bool hasUsers() const { return m_users.enabled(); }
     QString userName() const { return m_users.name(); }
     int level() const { return m_users.level(); }
+    int refreshInterval() const { return m_refresh.interval(); }
+    void setRefreshInterval(int ms);
     TagState state(const QString &tag) const { return m_engine ? m_engine->state(tag) : TagState(); }
 
     Q_INVOKABLE TagItem *tag(const QString &name);      //不存在时为 null
@@ -97,6 +106,8 @@ signals:
     void failed(const QString &message);
 
 private:
+    friend class TagItem;
+    void setWatched(TagItem *item, bool watched);
     //在采集线程执行并等待完成. 采集线程从不等待界面, 不会死锁
     template<typename F> void call(F job) { QMetaObject::invokeMethod(m_context, job, Qt::BlockingQueuedConnection); }
     void invoke(int id, const QVariant &result);
@@ -107,6 +118,7 @@ private:
     Engine *m_engine = nullptr;
     Users m_users;
     QHash<QString, TagItem *> m_items;
+    mutable QSet<TagItem *> m_watched;
     QHash<int, QJSValue> m_callbacks;
     int m_nextId = 1;           //查询和写入的编号
     QTimer m_refresh;

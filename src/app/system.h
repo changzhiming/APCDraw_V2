@@ -30,11 +30,18 @@ public:
     //鼠标的屏幕坐标, 拖动和缩放无边框窗口用
     Q_INVOKABLE QPoint cursorPos() const;
 
+    //本机可用的串口名
+    Q_INVOKABLE QStringList serialPorts() const;
+
     Q_INVOKABLE QString randomSalt() const;
     Q_INVOKABLE QString hashPassword(const QString &password, const QString &salt) const;
 };
 
+class QQmlEngine;
+
 //注册 QML 单例 App.Native 1.0: Store, System
 void registerQmlTypes();
+//为 QML 引擎注册工程图片直出 provider (image://apc/...), 避免 Base64 内存开销
+void setupQmlEngine(QQmlEngine &engine);
 
 #endif // SYSTEM_H

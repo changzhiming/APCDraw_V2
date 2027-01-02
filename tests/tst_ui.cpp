@@ -1,16 +1,17 @@
 #include <QApplication>
 #include <QDirIterator>
 #include <QJsonDocument>
-#include <QModbusTcpServer>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
 #include "appsetup.h"
 #include "core/projectdb.h"
 #include "core/runtime.h"
+#include "modbustcpserver.h"
 #include "system.h"
 
 //编辑器和运行界面的端到端测试. 设置环境变量 APC_SHOTS=目录 可保存截图
@@ -20,7 +21,7 @@ class TestUi : public QObject
 
 private:
     QTemporaryDir m_dir;
-    QModbusTcpServer m_server;
+    TestModbusServer m_server;
     QString m_project;
 
     static QVariant call(QObject *object, const char *method, const QVariant &a = QVariant(), const QVariant &b = QVariant())
@@ -103,11 +104,12 @@ private:
     quint16 reg(int address)
     {
         quint16 value = 0;
-        m_server.data(QModbusDataUnit::HoldingRegisters, quint16(address), &value);
+        m_server.data(TestModbusServer::HoldingRegisters, quint16(address), &value);
         return value;
     }
     static QQuickWindow *load(QQmlApplicationEngine &engine, const QString &url)
     {
+        setupQmlEngine(engine);
         engine.load(QUrl(url));
         if (engine.rootObjects().isEmpty())
             return nullptr;
@@ -119,16 +121,29 @@ private:
     }
 
 private slots:
+    //每项测试从默认的界面状态开始
+    void init() { QSettings().clear(); }
+
+    //重新启动后恢复两侧面板
+    void rememberPanels()
+    {
+        for (int run = 0; run < 2; ++run) {
+            QQmlApplicationEngine engine;
+            QQuickWindow *window = load(engine, "qrc:/editor/Main.qml");
+            QVERIFY(window);
+            QCOMPARE(window->property("leftTab").toString(), QString(run ? "devices" : ""));
+            QCOMPARE(window->property("rightTab").toString(), QString(run ? "properties" : ""));
+            window->setProperty("leftTab", "devices");
+            window->setProperty("rightTab", "properties");
+        }
+    }
+
     void initTestCase()
     {
-        QModbusDataUnitMap map;
-        map.insert(QModbusDataUnit::HoldingRegisters, {QModbusDataUnit::HoldingRegisters, 0, 100});
-        m_server.setMap(map);
-        m_server.setConnectionParameter(QModbusDevice::NetworkAddressParameter, "127.0.0.1");
-        m_server.setConnectionParameter(QModbusDevice::NetworkPortParameter, 15022);
-        m_server.setServerAddress(1);
-        QVERIFY(m_server.connectDevice());
-        m_server.setData(QModbusDataUnit::HoldingRegisters, 0, 72);
+        m_server.setRegisterCount(TestModbusServer::HoldingRegisters, 100);
+        m_server.setPort(15022);
+        QVERIFY(m_server.listen());
+        m_server.setData(TestModbusServer::HoldingRegisters, 0, 72);
         m_project = m_dir.filePath("demo.apc");
         registerQmlTypes();
     }
@@ -166,6 +181,19 @@ private slots:
         drag(window, at(button, 0, 35), at(button, -20, 35));
         QCOMPARE(button->x(), 120.0);
         QCOMPARE(button->width(), 170.0);
+        //停在边和角上时光标变为拉伸样式, 包括不是中点的位置
+        const auto cursorAt = [&](qreal x, qreal y) {
+            QTest::mouseMove(window, at(button, x, y) + QPoint(1, 1));
+            QTest::qWait(50);
+            QTest::mouseMove(window, at(button, x, y));
+            QTest::qWait(50);
+            return window->cursor().shape();
+        };
+        QCOMPARE(cursorAt(40, button->height()), Qt::SizeVerCursor);
+        QCOMPARE(cursorAt(button->width(), 20), Qt::SizeHorCursor);
+        QCOMPARE(cursorAt(button->width(), button->height()), Qt::SizeFDiagCursor);
+        QCOMPARE(cursorAt(button->width(), 0), Qt::SizeBDiagCursor);
+        QCOMPARE(cursorAt(button->width() / 2, button->height() / 2), Qt::SizeAllCursor);
 
         //框选, Ctrl 多选, 复制粘贴删除, 方向键
         editor->setProperty("tool", "文本");
@@ -320,7 +348,7 @@ private slots:
             ProjectDb db;
             QVERIFY(db.open(m_project));
             QVector<ProjectDb::Row> pages = db.read("page");
-            pages.append(ProjectDb::Row{"第二页", R"({"pageInfo":{"pageName":"第二页","windowType":"嵌入式窗口"},"childItems":[
+            pages.append(ProjectDb::Row{"第二页", R"({"pageInfo":{"pageName":"第二页","windowType":"嵌入式窗口","refreshInterval":500},"childItems":[
                 {"type":"文本","x":10,"y":10,"width":200,"height":40,"binding":{"tag":"进水温度1"}}]})"});
             pages[0].data.replace("\"writeMode\":\"写值\"", "\"confirm\":\"true\",\"writeMode\":\"写值\"");
             QVERIFY(db.write("page", pages));
@@ -352,6 +380,19 @@ private slots:
         QVERIFY(button && lamp && trend);
         QTRY_COMPARE(lamp->property("display").toString(), QString("72 %"));
         QTRY_COMPARE(rt.unacked(), 1);
+        //刷新周期跟随显示的窗口
+        QCOMPARE(rt.refreshInterval(), 100);
+        QMetaObject::invokeMethod(window, "openPage", Q_ARG(QVariant, "第二页"), Q_ARG(QVariant, true));
+        QCOMPARE(rt.refreshInterval(), 500);
+        QMetaObject::invokeMethod(window, "openPage", Q_ARG(QVariant, "主页"), Q_ARG(QVariant, true));
+        QCOMPARE(rt.refreshInterval(), 100);
+        //触发变量读不到时不写入, 但仍然跳转
+        const QVariant saved = button->property("binding");
+        button->setProperty("binding", QVariantMap{{"tag", "读不到"}, {"targetPage", "第二页"}});
+        QMetaObject::invokeMethod(button, "click");
+        QCOMPARE(item(window->property("currentPage"))->property("pageName").toString(), QString("第二页"));
+        QMetaObject::invokeMethod(window, "openPage", Q_ARG(QVariant, "主页"), Q_ARG(QVariant, true));
+        button->setProperty("binding", saved);
         //需要确认的按钮: 取消不写, 确认后写入并显示结果
         QObject *confirm = object(window, "confirmDialog");
         click(window, at(button, 20, 20));
@@ -389,7 +430,7 @@ private slots:
         QVERIFY(other->watched());
         QVERIFY(!level->watched());
         QCOMPARE(lamp->property("display").toString(), QString("---"));
-        m_server.setData(QModbusDataUnit::HoldingRegisters, 0, 55);
+        m_server.setData(TestModbusServer::HoldingRegisters, 0, 55);
         QTRY_COMPARE(level->value().toDouble(), 55.0);
         call(window, "openPage", "主页", false);
         QCOMPARE(lamp->property("display").toString(), QString("55 %"));
@@ -640,13 +681,136 @@ private slots:
             call(editor, "setProperty", "writeMax", "6");
             call(editor, "setProperty", "enableExpr", "tag('手动1') == 1");
             call(editor, "setProperty", "targetPage", "窗口1");
+            QQuickItem *button = item(list(editor, "selection").first());
+            call(editor, "setProperty", "showTag", "手动1");
+            call(editor, "setProperty", "decimals", "1");
+            QCOMPARE(button->property("caption").toString(), QString("##"));     //默认文字不显示
+            call(editor, "setProperty", "text", "设定");
+            QCOMPARE(button->property("caption").toString(), QString("设定  ##"));
+            //变量改名时跟着改
+            const auto bound = [&](const QString &key) {
+                return button->property("binding").value<QJSValue>().property(key).toString();
+            };
+            call(editor, "renameTags", QVariantMap{{"手动1", "联锁"}});
+            QCOMPARE(bound("showTag"), QString("联锁"));
+            call(editor, "renameTags", QVariantMap{{"联锁", "手动1"}});
+            QTest::qWait(300);
+            shot(window, "button-panel");
+
+            //变量列表: 双击打开编辑并定位, 不改绑定; 单击绑定
+            clickTab("tags");
+            QTest::qWait(500);
+            QQuickItem *tagRow = nullptr;
+            QList<QQuickItem *> pending{item(QVariant::fromValue(sidebar))};
+            while (!tagRow && !pending.isEmpty()) {
+                QQuickItem *next = pending.takeFirst();
+                if (next->isVisible() && QString(next->metaObject()->className()).startsWith("ListRow")
+                        && next->property("text").toString() == "手动1")
+                    tagRow = next;
+                pending += next->childItems();
+            }
+            QVERIFY(tagRow);
+            const QPoint rowCenter = at(tagRow, 60, tagRow->height() / 2);
+            QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, rowCenter);
+            QTRY_VERIFY(tables->property("opened").toBool());
+            QTest::qWait(700);
+            QCOMPARE(bound("tag"), QString("值1"));
+            const int selectedRow = list(tables, "selection").value(0, -1).toInt();
+            QCOMPARE(list(tables, "rows").at(selectedRow).toMap()["name"].toString(), QString("手动1"));
+            shot(window, "tag-double-click");
+            QMetaObject::invokeMethod(tables, "close");
+            QTRY_VERIFY(!tables->property("visible").toBool());
+            click(window, rowCenter);
+            QTRY_COMPARE(bound("tag"), QString("手动1"));
+            call(sidebar, "bindTag", "值1");
+            clickTab("tags");
             select("输入");
             call(editor, "setProperty", "writeMin", "0");
             call(editor, "setProperty", "writeMax", "10");
             call(editor, "setSelection", QVariantList());
+            //后台任务: 配置不全时不能提交; 变量改名时同步
+            call(window, "editTasks");
+            call(tables, "add", QVariantMap{{"name", "联动"}, 
+                {"conditions", R"([{"tag":"值1","compare":"大于","value":"100"}])"}, {"actions", R"([{"tag":"手动1","on":"","off":""}])"}});
+            call(tables, "submit");
+            QVERIFY(tables->property("visible").toBool());
+            QTest::qWait(300);
+            QList<QQuickItem *> lists, queue{item(tables->property("contentItem"))};
+            while (!queue.isEmpty()) {
+                QQuickItem *next = queue.takeFirst();
+                if (QString(next->metaObject()->className()).startsWith("ListField"))
+                    lists.append(next);
+                queue += next->childItems();
+            }
+            QCOMPARE(lists.size(), 2);
+            const auto change = [](QObject *list, int row, const QString &key, const QString &value) {
+                QVERIFY(QMetaObject::invokeMethod(list, "change", Q_ARG(QVariant, row), Q_ARG(QVariant, key), Q_ARG(QVariant, value)));
+            };
+            change(lists[1], 0, "on", "{值1} > 200 ? 2 : 1");
+            for (int i = 1; i <= 4; ++i) {
+                call(lists[1], "add");
+                change(lists[1], i, "tag", "手动1");
+                change(lists[1], i, "on", QString::number(i));
+            }
+            call(lists[1], "remove", 4);
+            call(lists[0], "add");
+            change(lists[0], 1, "tag", "手动1");
+            change(lists[0], 1, "value", "{值1}");
+            QTest::qWait(300);
+            shot(window, "tasks");
+            call(tables, "submit");
+            QTRY_VERIFY(!tables->property("visible").toBool());
+            call(window, "editTags");
+            call(tables, "locate", "手动1");
+            call(tables, "setValue", "name", "联锁");
+            call(tables, "submit");
+            QTRY_VERIFY(!tables->property("visible").toBool());
+            call(window, "editTags");
+            call(tables, "locate", "联锁");
+            call(tables, "setValue", "name", "手动1");
+            call(tables, "submit");
+            QTRY_VERIFY(!tables->property("visible").toBool());
+
+            //左侧任务面板: 单击打开并定位, 复制, 删除要确认, 新建
+            clickTab("tasks");
+            call(sidebar, "copyRow", "task", "联动1");
+            QTest::qWait(500);
+            shot(window, "task-list");
+            QQuickItem *taskRow = nullptr;
+            pending = {item(QVariant::fromValue(sidebar))};
+            while (!taskRow && !pending.isEmpty()) {
+                QQuickItem *next = pending.takeFirst();
+                if (next->isVisible() && QString(next->metaObject()->className()).startsWith("ListRow")
+                        && next->property("text").toString().startsWith("联动11"))
+                    taskRow = next;
+                pending += next->childItems();
+            }
+            QVERIFY(taskRow);
+            click(window, at(taskRow, 60, taskRow->height() / 2));
+            QTRY_VERIFY(tables->property("opened").toBool());
+            QCOMPARE(list(tables, "selection").value(0, -1).toInt(), 1);
+            call(tables, "removeSelection");
+            call(tables, "submit");
+            QTRY_VERIFY(!tables->property("visible").toBool());
+            clickTab("alarms");
+            QMetaObject::invokeMethod(sidebar, "addRow", Q_ARG(QString, "alarm"));
+            QTRY_VERIFY(tables->property("opened").toBool());
+            QCOMPARE(list(tables, "rows").size(), 1);
+            QMetaObject::invokeMethod(tables, "close");
+            QTRY_VERIFY(!tables->property("visible").toBool());
+            clickTab("alarms");
+
             call(editor, "setProperty", "pageName", "总览");
+            call(editor, "setProperty", "refreshInterval", "10");
+            QCOMPARE(object(editor, "current")->property("refreshInterval").toInt(), 50);      //不低于下限
+            QTest::qWait(300);
+            shot(window, "page-panel");
             QCOMPARE(select("按钮")->property("binding").value<QJSValue>().property("targetPage").toString(), QString("总览"));
             QVERIFY(call(window, "save").toBool());
+            const QStringList tasks = stored(project, "task");
+            QCOMPARE(tasks.size(), 1);
+            QCOMPARE(QJsonDocument::fromJson(tasks[0].toUtf8()).object()["actions"].toString().count("\"手动1\""), 4);
+            QVERIFY(tasks[0].contains("{值1} > 200"));
         }
 
         Runtime rt;
@@ -681,6 +845,8 @@ private slots:
         QMetaObject::invokeMethod(control("输入"), "submit", Q_ARG(QVariant, "2"), Q_ARG(QVariant, true));
         QTRY_COMPARE(value(), 2.0);
         QTRY_COMPARE(control("状态文本")->property("ruleColor").toString(), QString("#dc2626"));
+        QTRY_COMPARE(control("状态文本")->property("caption").toString(), QString("故障"));
+        QTRY_COMPARE(control("按钮")->property("caption").toString(), QString("设定  1.0"));
         QVERIFY(!control("指示灯")->property("blinking").toBool());
         shot(window, "widgets-runtime");
 

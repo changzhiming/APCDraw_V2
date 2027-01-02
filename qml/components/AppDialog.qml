@@ -1,5 +1,5 @@
-import QtQuick 2.14
-import QtQuick.Controls 2.14
+import QtQuick
+import QtQuick.Controls
 import "../shared"
 
 Dialog {
@@ -11,7 +11,7 @@ Dialog {
     padding: 14
 
     header: Rectangle {
-        implicitHeight: 42
+        implicitHeight: 34
         color: Theme.header
         Rectangle { width: parent.width; height: 2; color: Theme.accent }
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
@@ -22,7 +22,7 @@ Dialog {
             anchors.verticalCenter: parent.verticalCenter
             text: dialog.title
             font.bold: true
-            font.pixelSize: 15
+            font.pixelSize: 14
         }
     }
     background: Rectangle { color: Theme.panel; border.color: Theme.borderStrong; radius: Theme.radius }

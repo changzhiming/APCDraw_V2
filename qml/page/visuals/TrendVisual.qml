@@ -1,6 +1,6 @@
-import QtQuick 2.14
-import Qt.labs.platform 1.1
-import QtQuick.Controls 2.14
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
 import "../../shared"
 import "../../shared/Script.js" as GB
 import "../../components"
@@ -174,7 +174,7 @@ Rectangle {
         defaultSuffix: 'csv'
         nameFilters: ['CSV (*.csv)']
         onAccepted: {
-            GB.engine.exportHistory(root.tags, root.shownEnd - root.span * 1000, root.shownEnd, file, function(ok) {
+            GB.engine.exportHistory(root.tags, root.shownEnd - root.span * 1000, root.shownEnd, selectedFile, function(ok) {
                 GB.message(ok ? '导出完成' : '导出失败')
             })
         }

@@ -1,5 +1,5 @@
-import QtQuick 2.14
-import QtQuick.Controls 2.14
+import QtQuick
+import QtQuick.Controls
 import "../shared"
 import "../components"
 
@@ -60,10 +60,12 @@ Rectangle {
             }
         }
     }
-    MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.NoButton
-        onWheel: {
+    //不能用盖在上面的 MouseArea 处理滚轮: 它会挡掉控件的移动和拉伸光标
+    WheelHandler {
+        target: null
+        acceptedModifiers: Qt.KeyboardModifierMask
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: function(wheel) {
             if(wheel.modifiers & Qt.ControlModifier) {
                 root.setZoom(root.zoom * (wheel.angleDelta.y > 0 ? 1.1 : 1 / 1.1))
             } else {

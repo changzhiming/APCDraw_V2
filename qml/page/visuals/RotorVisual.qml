@@ -1,10 +1,10 @@
-import QtQuick 2.14
+import QtQuick
 
 //电机, 水泵和风机, 运行时叶轮旋转
 CanvasVisual {
     NumberAnimation on angle {
         from: 0; to: Math.PI * 2; duration: 1200; loops: Animation.Infinite
-        running: control.runMode && control.visible && control.isOn
+        running: control.live && control.visible && control.isOn
     }
     function draw(c, w, h) {
         var cx = w / 2, cy = h / 2, r = radiusOf(w, h)

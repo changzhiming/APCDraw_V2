@@ -2,6 +2,7 @@
 #define DRIVER_H
 
 #include <QObject>
+#include <QStringList>
 #include <QVariantMap>
 #include <QVector>
 #include <QtPlugin>
@@ -14,7 +15,8 @@ enum TagQuality {
     QualityAddress,     //设备拒绝: 地址不存在
     QualityDevice,      //设备返回其他异常
     QualityStale,       //长时间没有更新
-    QualityConfig       //设备或驱动不存在
+    QualityConfig,      //设备或驱动不存在
+    QualityFormula      //公式写法错误或算不出有效数值
 };
 
 struct TagDef
@@ -28,8 +30,6 @@ struct TagDef
     int bit = 0;                //寄存器中的位 (Bool)
     int period = 1000;
     bool writable = true;
-    double scale = 1;
-    double offset = 0;
     double deadband = 0;
     QString history = "变化";   //不存储 / 周期 / 变化
     int historyPeriod = 1000;
@@ -62,12 +62,13 @@ class DriverPlugin
 {
 public:
     virtual ~DriverPlugin() {}
-    virtual QString protocol() const = 0;
+    virtual QStringList protocols() const = 0;
+    //config 里的 protocol 为 protocols() 之一; parent 下的设备可以共用资源 (如串口)
     virtual Driver *create(const QVariantMap &config, const QVector<TagDef> &tags, QObject *parent) = 0;
 };
 
 //TagDef 或接口有改动时升级版本号, 旧插件会被拒绝加载而不是崩溃
-#define DriverPlugin_iid "apc.DriverPlugin/4.0"
+#define DriverPlugin_iid "apc.DriverPlugin/6.0"
 Q_DECLARE_INTERFACE(DriverPlugin, DriverPlugin_iid)
 
 #endif // DRIVER_H

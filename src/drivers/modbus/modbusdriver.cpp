@@ -1,5 +1,9 @@
 #include "modbusdriver.h"
+#include <QDebug>
 #include <QModbusReply>
+#include <QModbusRtuSerialClient>
+#include <QModbusTcpClient>
+#include <QSerialPort>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -23,6 +27,15 @@ static int registerCount(const QString &type)
     if (type == "Int32" || type == "UInt32" || type == "Float") return 2;
     if (type == "Int64" || type == "UInt64" || type == "Double") return 4;
     return 1;
+}
+
+//合并读取时允许跨过的空缺. 多读这些数据比多发一次请求快, RTU 低波特率下也成立
+static const int MaxRegisterGap = 16;
+static const int MaxBitGap = 128;
+
+static int tagWidth(QModbusDataUnit::RegisterType type, const TagDef &tag)
+{
+    return isBitArea(type) ? 1 : registerCount(tag.type);
 }
 
 static double decode(const TagDef &tag, QVector<quint16> words, bool wordSwap)
@@ -101,22 +114,21 @@ ModbusDriver::ModbusDriver(const QVariantMap &config, const QVector<TagDef> &tag
 {
     m_unit = config.value("unitId", 1).toInt();
     m_wordSwap = config.value("wordOrder").toString() == "低字在前";
-
-    m_client.setConnectionParameter(QModbusDevice::NetworkAddressParameter, config.value("url").toString().trimmed());
-    m_client.setConnectionParameter(QModbusDevice::NetworkPortParameter,
-                                    config.value("port").toString().isEmpty() ? 502 : config.value("port").toInt());
-    m_client.setTimeout(qMax(100, config.value("timeout", 1000).toInt()));
-    m_client.setNumberOfRetries(0);
+    m_rtu = config.value("protocol").toString() == "Modbus RTU";
+    createClient(config, parent);
 
     m_reconnect.setSingleShot(true);
     m_reconnect.setInterval(qMax(100, config.value("reconnect", 3000).toInt()));
     m_connectTimeout.setSingleShot(true);
-    m_connectTimeout.setInterval(qMax(500, m_client.timeout()));
+    m_connectTimeout.setInterval(qMax(500, m_client->timeout()));
     m_tick.setInterval(20);
 
-    connect(&m_client, &QModbusDevice::stateChanged, this, &ModbusDriver::onClientState);
+    connect(m_client, &QModbusDevice::stateChanged, this, &ModbusDriver::onClientState);
     connect(&m_reconnect, &QTimer::timeout, this, &ModbusDriver::connectDevice);
-    connect(&m_connectTimeout, &QTimer::timeout, &m_client, &QModbusDevice::disconnectDevice);
+    connect(&m_connectTimeout, &QTimer::timeout, this, [this]() {
+        if (m_client)
+            m_client->disconnectDevice();
+    });
     connect(&m_tick, &QTimer::timeout, this, &ModbusDriver::pump);
 
     buildBlocks(tags);
@@ -124,12 +136,65 @@ ModbusDriver::ModbusDriver(const QVariantMap &config, const QVector<TagDef> &tag
 
 ModbusDriver::~ModbusDriver()
 {
-    m_running = false;
-    m_client.disconnect(this);
-    m_client.disconnectDevice();
+    if (m_client)
+        m_client->disconnect(this);
+    stop();
 }
 
-//相同区域和周期的连续地址合并为一次批量读
+void ModbusDriver::createClient(const QVariantMap &config, QObject *shared)
+{
+    const int timeout = qMax(100, config.value("timeout", 1000).toInt());
+    if (!m_rtu) {
+        m_client = new QModbusTcpClient(this);
+        m_client->setConnectionParameter(QModbusDevice::NetworkAddressParameter, config.value("url").toString().trimmed());
+        m_client->setConnectionParameter(QModbusDevice::NetworkPortParameter,
+                                         config.value("port").toString().isEmpty() ? 502 : config.value("port").toInt());
+        m_client->setTimeout(timeout);
+        m_client->setNumberOfRetries(0);
+        return;
+    }
+
+    const QString port = config.value("serialPort").toString().trimmed();
+    const int baudRate = config.value("baudRate", 9600).toInt();
+    const int dataBits = config.value("dataBits", 8).toInt();
+    const int stopBits = config.value("stopBits", 1).toInt();
+    const QString parityName = config.value("parity", "无").toString();
+    const int parity = parityName == "奇" ? QSerialPort::OddParity
+                     : parityName == "偶" ? QSerialPort::EvenParity : QSerialPort::NoParity;
+    const QString settings = QString("%1 %2 %3 %4").arg(baudRate).arg(dataBits).arg(parity).arg(stopBits);
+#ifdef Q_OS_WIN
+    const QString key = "modbus-rtu:" + port.toUpper();
+#else
+    const QString key = "modbus-rtu:" + port;
+#endif
+
+    //串口只能打开一次, 同一引擎下相同串口的设备复用同一个客户端
+    m_client = shared ? shared->findChild<QModbusRtuSerialClient *>(key, Qt::FindDirectChildrenOnly) : nullptr;
+    if (m_client) {
+        if (m_client->property("settings").toString() != settings)
+            qWarning() << "串口" << port << "上的设备通讯参数不一致, 使用第一个设备的参数";
+        m_client->setTimeout(qMax(m_client->timeout(), timeout));
+        return;
+    }
+    QModbusClient *client = new QModbusRtuSerialClient(shared ? shared : this);
+    client->setObjectName(key);
+    client->setProperty("settings", settings);
+    client->setConnectionParameter(QModbusDevice::SerialPortNameParameter, port);
+    client->setConnectionParameter(QModbusDevice::SerialBaudRateParameter, baudRate);
+    client->setConnectionParameter(QModbusDevice::SerialDataBitsParameter, dataBits);
+    client->setConnectionParameter(QModbusDevice::SerialParityParameter, parity);
+    client->setConnectionParameter(QModbusDevice::SerialStopBitsParameter, stopBits);
+    client->setTimeout(timeout);
+    client->setNumberOfRetries(0);
+    //串口被拔出时不会自动关闭, 关掉后走重连流程
+    connect(client, &QModbusDevice::errorOccurred, client, [client](QModbusDevice::Error error) {
+        if (error == QModbusDevice::ConnectionError && client->state() == QModbusDevice::ConnectedState)
+            client->disconnectDevice();
+    }, Qt::QueuedConnection);
+    m_client = client;
+}
+
+//相同区域和周期的地址合并为一次批量读, 中间的小空缺一起读出
 void ModbusDriver::buildBlocks(const QVector<TagDef> &tags)
 {
     QVector<TagDef> sorted = tags;
@@ -139,17 +204,18 @@ void ModbusDriver::buildBlocks(const QVector<TagDef> &tags)
         return a.address < b.address;
     });
 
-    for (const TagDef &tag : sorted) {
+    for (const TagDef &tag : std::as_const(sorted)) {
         m_tags.insert(tag.name, tag);
         const QModbusDataUnit::RegisterType type = areaType(tag.area);
-        const int count = isBitArea(type) ? 1 : registerCount(tag.type);
+        const int count = tagWidth(type, tag);
         const int limit = isBitArea(type) ? 2000 : 125;
+        const int gap = isBitArea(type) ? MaxBitGap : MaxRegisterGap;
         const int period = qMax(20, tag.period);
 
         if (!m_blocks.isEmpty()) {
             Block &last = m_blocks.last();
             const int end = qMax(last.start + last.count, tag.address + count);
-            if (last.type == type && last.period == period && tag.address <= last.start + last.count
+            if (last.type == type && last.period == period && tag.address - (last.start + last.count) <= gap
                     && end - last.start <= limit) {
                 last.count = end - last.start;
                 last.tags.append(tag);
@@ -162,25 +228,43 @@ void ModbusDriver::buildBlocks(const QVector<TagDef> &tags)
 
 void ModbusDriver::start()
 {
+    if (m_running || !m_client)
+        return;
     m_running = true;
+    m_client->setProperty("users", m_client->property("users").toInt() + 1);
     m_clock.start();
     connectDevice();
 }
 
 void ModbusDriver::stop()
 {
+    if (!m_running)
+        return;
     m_running = false;
     m_tick.stop();
     m_reconnect.stop();
-    m_client.disconnectDevice();
+    m_connectTimeout.stop();
+    if (!m_client)
+        return;
+    const int users = m_client->property("users").toInt() - 1;
+    m_client->setProperty("users", users);
+    if (users == 0)
+        m_client->disconnectDevice();
 }
 
 void ModbusDriver::connectDevice()
 {
-    if (!m_running || m_client.state() != QModbusDevice::UnconnectedState)
+    if (!m_running || !m_client)
+        return;
+    //共用的串口可能已被其他设备打开
+    if (m_client->state() == QModbusDevice::ConnectedState) {
+        onClientState(QModbusDevice::ConnectedState);
+        return;
+    }
+    if (m_client->state() != QModbusDevice::UnconnectedState)
         return;
     m_connectTimeout.start();
-    if (!m_client.connectDevice()) {
+    if (!m_client->connectDevice()) {
         m_connectTimeout.stop();
         setState(Reconnecting);
         m_reconnect.start();
@@ -190,22 +274,25 @@ void ModbusDriver::connectDevice()
 void ModbusDriver::onClientState(QModbusDevice::State state)
 {
     if (state == QModbusDevice::ConnectedState) {
+        if (!m_running)
+            return;
         m_connectTimeout.stop();
+        m_reconnect.stop();
         m_timeouts = 0;
         m_busy = false;
+        m_lost = false;
+        m_pauseUntil = 0;
         for (Block &block : m_blocks)
             block.due = 0;
-        setState(Online);
+        //串口打开不代表从站在线, RTU 收到应答后才算在线
+        if (!m_rtu || m_blocks.isEmpty())
+            setState(Online);
         m_tick.start();
     } else if (state == QModbusDevice::UnconnectedState) {
         m_connectTimeout.stop();
         m_tick.stop();
-        //断线期间的写操作不能在重连后补发
-        if (m_writing)
-            finishWrite(m_writing, "通讯中断, 无法确认是否写入");
-        while (!m_writes.isEmpty())
-            finishWrite(m_writes.dequeue().id, "设备离线");
-        for (const TagDef &tag : m_tags)
+        failWrites("设备离线");
+        for (const TagDef &tag : std::as_const(m_tags))
             emit tagBad(tag.name, QualityOffline);
         if (m_running) {
             setState(Reconnecting);
@@ -214,6 +301,15 @@ void ModbusDriver::onClientState(QModbusDevice::State state)
             setState(Offline);
         }
     }
+}
+
+//断线期间的写操作不能在重连后补发
+void ModbusDriver::failWrites(const QString &queued)
+{
+    if (m_writing)
+        finishWrite(m_writing, "通讯中断, 无法确认是否写入");
+    while (!m_writes.isEmpty())
+        finishWrite(m_writes.dequeue().id, queued);
 }
 
 void ModbusDriver::setState(State state)
@@ -232,7 +328,7 @@ QString ModbusDriver::write(const QString &name, double raw, int id)
     const QModbusDataUnit::RegisterType type = areaType(tag.area);
     if (type != QModbusDataUnit::Coils && type != QModbusDataUnit::HoldingRegisters)
         return "该数据区只读";
-    if (m_client.state() != QModbusDevice::ConnectedState)
+    if (!m_client || m_client->state() != QModbusDevice::ConnectedState || m_lost)
         return "设备离线";
     QVector<quint16> words;
     if (type == QModbusDataUnit::HoldingRegisters && tag.type != "Bool" && !encode(tag, raw, m_wordSwap, words))
@@ -245,7 +341,8 @@ QString ModbusDriver::write(const QString &name, double raw, int id)
 
 void ModbusDriver::pump()
 {
-    if (m_busy || m_client.state() != QModbusDevice::ConnectedState)
+    if (!m_running || m_busy || !m_client || m_client->state() != QModbusDevice::ConnectedState
+            || m_clock.elapsed() < m_pauseUntil)
         return;
     if (!m_writes.isEmpty()) {
         sendWrite(m_writes.dequeue());
@@ -266,7 +363,7 @@ void ModbusDriver::read(int index)
     Block &block = m_blocks[index];
     block.due = m_clock.elapsed() + block.period;
     ++m_requests;
-    QModbusReply *reply = m_client.sendReadRequest(QModbusDataUnit(block.type, block.start, quint16(block.count)), m_unit);
+    QModbusReply *reply = m_client->sendReadRequest(QModbusDataUnit(block.type, block.start, quint16(block.count)), m_unit);
     if (!reply) {
         ++m_errors;
         return;
@@ -286,9 +383,11 @@ void ModbusDriver::read(int index)
                     emit valueRead(tag.name, decode(tag, unit.values().mid(at, registerCount(tag.type)), m_wordSwap));
             }
         } else {
-            const bool address = reply->error() == QModbusDevice::ProtocolError
-                    && reply->rawResult().exceptionCode() == QModbusPdu::IllegalDataAddress;
-            if (address && block.tags.size() > 1) {
+            const int code = reply->error() == QModbusDevice::ProtocolError ? reply->rawResult().exceptionCode() : 0;
+            const bool address = code == QModbusPdu::IllegalDataAddress;
+            //有些设备读到空缺时返回"非法数据值"
+            const bool gapRefused = code == QModbusPdu::IllegalDataValue && hasGap(block);
+            if ((address || gapRefused) && block.tags.size() > 1) {
                 splitBlock(index);
             } else {
                 const int quality = address ? QualityAddress
@@ -301,24 +400,50 @@ void ModbusDriver::read(int index)
     });
 }
 
-//合并读取时一个非法地址会让整块失败, 对半拆开直到只剩有问题的变量
+bool ModbusDriver::hasGap(const Block &block)
+{
+    int end = block.start;
+    for (const TagDef &tag : block.tags) {
+        if (tag.address > end)
+            return true;
+        end = qMax(end, tag.address + tagWidth(block.type, tag));
+    }
+    return false;
+}
+
+//合并读取时一个非法地址会让整块失败: 先在空缺处拆开, 连续的块再对半拆, 直到只剩有问题的变量
 void ModbusDriver::splitBlock(int index)
 {
     const Block whole = m_blocks[index];
-    const int half = whole.tags.size() / 2;
-    Block parts[2] = {whole, whole};
-    parts[0].tags = whole.tags.mid(0, half);
-    parts[1].tags = whole.tags.mid(half);
-    for (Block &part : parts) {
-        part.start = part.tags.first().address;     //变量已按地址排序
-        int end = part.start;
-        for (const TagDef &tag : part.tags)
-            end = qMax(end, tag.address + (isBitArea(part.type) ? 1 : registerCount(tag.type)));
-        part.count = end - part.start;
-        part.due = 0;
+    QVector<Block> parts;
+    int end = whole.start;
+    for (const TagDef &tag : whole.tags) {          //变量已按地址排序
+        if (parts.isEmpty() || tag.address > end) {
+            parts.append(whole);
+            parts.last().tags.clear();
+            parts.last().start = tag.address;
+        }
+        parts.last().tags.append(tag);
+        end = qMax(end, tag.address + tagWidth(whole.type, tag));
+        parts.last().count = end - parts.last().start;
     }
-    m_blocks[index] = parts[0];
-    m_blocks.append(parts[1]);
+    if (parts.size() == 1) {
+        const int half = whole.tags.size() / 2;
+        parts = {whole, whole};
+        parts[0].tags = whole.tags.mid(0, half);
+        parts[1].tags = whole.tags.mid(half);
+        for (Block &part : parts) {
+            part.start = part.tags.first().address;
+            int last = part.start;
+            for (const TagDef &tag : std::as_const(part.tags))
+                last = qMax(last, tag.address + tagWidth(part.type, tag));
+            part.count = last - part.start;
+        }
+    }
+    for (Block &part : parts)
+        part.due = 0;
+    m_blocks[index] = parts.takeFirst();
+    m_blocks.append(parts);
 }
 
 //写入后立即回读所在的块
@@ -352,10 +477,10 @@ void ModbusDriver::sendWrite(const Write &write)
     } else {
         //寄存器中的位: 先读出原值再改写
         ++m_requests;
-        QModbusReply *reply = m_client.sendReadRequest(QModbusDataUnit(type, tag.address, quint16(1)), m_unit);
+        QModbusReply *reply = m_client->sendReadRequest(QModbusDataUnit(type, tag.address, quint16(1)), m_unit);
         if (!reply) {
             ++m_errors;
-            finishWrite(write.id, m_client.errorString());
+            finishWrite(write.id, m_client->errorString());
             return;
         }
         m_busy = true;
@@ -379,10 +504,10 @@ void ModbusDriver::sendWrite(const Write &write)
 void ModbusDriver::sendUnit(const Write &write, const QModbusDataUnit &unit)
 {
     ++m_requests;
-    QModbusReply *reply = m_client.sendWriteRequest(unit, m_unit);
+    QModbusReply *reply = m_client->sendWriteRequest(unit, m_unit);
     if (!reply) {
         ++m_errors;
-        finishWrite(write.id, m_client.errorString());
+        finishWrite(write.id, m_client->errorString());
         return;
     }
     m_busy = true;
@@ -407,14 +532,35 @@ void ModbusDriver::finished(QModbusReply *reply)
         ++m_errors;
     m_timeouts = error == QModbusDevice::TimeoutError ? m_timeouts + 1 : 0;
 
-    if (m_client.state() != QModbusDevice::ConnectedState)
+    if (!m_running || !m_client || m_client->state() != QModbusDevice::ConnectedState)
         return;
-    //连续超时认为链路已断
+    if (error != QModbusDevice::TimeoutError && m_lost) {
+        m_lost = false;
+        for (Block &block : m_blocks) {
+            block.bad = false;
+            block.due = 0;
+        }
+    }
+    //连续超时: TCP 认为链路已断; RTU 串口是共用的, 只把这个从站标为离线
     if (m_timeouts >= 3) {
-        m_client.disconnectDevice();
+        if (m_rtu)
+            loseSlave();
+        else
+            m_client->disconnectDevice();
         return;
     }
     const bool faulty = std::any_of(m_blocks.cbegin(), m_blocks.cend(), [](const Block &b) { return b.bad; });
     setState(faulty ? Faulty : Online);
     QTimer::singleShot(0, this, &ModbusDriver::pump);
+}
+
+//暂停轮询, 避免无应答的从站反复占用总线
+void ModbusDriver::loseSlave()
+{
+    m_lost = true;
+    m_pauseUntil = m_clock.elapsed() + m_reconnect.interval();
+    failWrites("设备离线");
+    for (const TagDef &tag : std::as_const(m_tags))
+        emit tagBad(tag.name, QualityOffline);
+    setState(Reconnecting);
 }

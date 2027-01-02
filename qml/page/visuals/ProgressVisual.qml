@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 import "../../shared"
 
 Rectangle {
@@ -17,7 +17,7 @@ Rectangle {
     }
     Text {
         anchors.centerIn: parent
-        text: root.control.runMode ? root.control.display : root.control.text
+        text: root.control.runMode && !root.control.ownText ? root.control.display : root.control.caption
         color: root.control.color
         font.pixelSize: Math.max(10, Math.min(16, root.height - 8))
     }

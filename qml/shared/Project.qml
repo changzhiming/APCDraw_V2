@@ -1,15 +1,16 @@
 pragma Singleton
-import QtQuick 2.14
+import QtQuick
 import App.Native 1.0
+import "Schema.js" as Schema
 
 //工程数据模型. 窗口由 Editor 管理; 设备, 变量, 报警, 用户, 图库在这里, 修改只在内存中, 和窗口一起保存
 QtObject {
     readonly property string path: Store.path
     readonly property bool isOpen: path !== ''
-    readonly property var kinds: ['device', 'tag', 'alarm', 'user', 'image']
+    readonly property var kinds: ['device', 'tag', 'alarm', 'task', 'user', 'image']
 
     //{类别: 对象数组}. 修改时整体换成新对象, 不改动旧对象, 撤销时可以直接换回去
-    property var config: ({device: [], tag: [], alarm: [], user: [], image: []})
+    property var config: ({device: [], tag: [], alarm: [], task: [], user: [], image: []})
     signal edited()
 
     function nameOf(kind, row) {
@@ -63,11 +64,18 @@ QtObject {
         return readAll('device').filter(function(d) { return d.deviceName === name })[0] || {}
     }
     //新增或修改设备; oldName 为空表示新增. 改名时同步变量
+    //同一串口的设备在总线上必须用相同参数, 一起更新
     function writeDevice(oldName, device) {
         var devices = readAll('device')
         var index = devices.map(function(d) { return d.deviceName }).indexOf(oldName)
         if(index < 0) devices.push(device)
         else devices[index] = device
+        if(device.protocol === 'Modbus RTU') {
+            devices.forEach(function(other) {
+                if(other.protocol !== device.protocol || String(other.serialPort).toUpperCase() !== String(device.serialPort).toUpperCase()) return
+                Schema.serialKeys.forEach(function(key) { other[key] = device[key] })
+            })
+        }
         writeAll('device', devices)
         if(oldName && oldName !== device.deviceName) {
             writeAll('tag', readAll('tag').map(function(tag) {

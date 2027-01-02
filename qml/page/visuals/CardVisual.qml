@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 import "../../shared"
 
 //数值卡: 名称, 大号数值和单位
@@ -17,7 +17,7 @@ Rectangle {
         id: caption
         x: 14; y: 6
         width: parent.width - 20
-        text: control.text
+        text: control.caption
         color: control.color
         font.pixelSize: control.fontSize
         font.bold: control.fontBold

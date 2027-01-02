@@ -1,5 +1,5 @@
-import QtQuick 2.14
-import QtQuick.Controls 2.14
+import QtQuick
+import QtQuick.Controls
 import "../shared"
 
 //按字段定义生成表单, 字段说明见 Schema.js

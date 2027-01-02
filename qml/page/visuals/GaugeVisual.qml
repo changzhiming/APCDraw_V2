@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 
 CanvasVisual {
     function draw(c, w, h) {

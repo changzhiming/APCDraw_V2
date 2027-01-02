@@ -1,5 +1,5 @@
-import QtQuick 2.14
-import QtQuick.Window 2.14
+import QtQuick
+import QtQuick.Window
 import App.Native 1.0
 
 //标题栏的空白处: 拖动窗口, 双击最大化
@@ -21,14 +21,13 @@ MouseArea {
     }
     onReleased: moving = false
     onDoubleClicked: { moving = false; toggle() }
-    onPositionChanged: {
+    onPositionChanged: function(mouse) {
         if(!moving) return
         var now = System.cursorPos()
         if(Math.abs(now.x - from.x) + Math.abs(now.y - from.y) < 4) return
-        //系统接管拖动 (Qt 5.15 起), 保留贴边停靠
-        if(typeof window.startSystemMove === 'function') {
+        //系统接管拖动 (Qt 5.15+ / Qt 6), 返回 false (如 offscreen) 时回退到手动移动
+        if(typeof window.startSystemMove === 'function' && window.startSystemMove()) {
             moving = false
-            window.startSystemMove()
             return
         }
         if(window.visibility === Window.Maximized) {

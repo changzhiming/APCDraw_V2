@@ -1,4 +1,4 @@
-import QtQuick 2.14
+import QtQuick
 
 //带斜面的工业按钮
 Rectangle {
@@ -19,7 +19,7 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 4
         anchors.topMargin: root.down ? 6 : 4
-        text: control.text
+        text: control.caption
         color: control.color
         font.pixelSize: control.fontSize
         font.bold: control.fontBold
